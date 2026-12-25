@@ -47,7 +47,8 @@ private boolean running;
 private String generatedCode = "";
 
 private static native byte[] runQwenQuestion(
-byte[] modelPath, byte[] question, int threads) throws IOException;
+byte[] modelPath, byte[] question, int threads, boolean codeMode
+) throws IOException;
 
 @Override
 protected void onCreate(Bundle state) {
@@ -292,7 +293,7 @@ int threads = Math.max(1, Math.min(4,
 Runtime.getRuntime().availableProcessors()));
 byte[] response = runQwenQuestion(
 model.getAbsolutePath().getBytes(StandardCharsets.UTF_8),
-promptBytes, threads);
+promptBytes, threads, codeMode);
 
 if (response == null) {
 throw new IOException("Модель не вернула результат.");
