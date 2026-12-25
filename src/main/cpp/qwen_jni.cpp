@@ -33,7 +33,7 @@ return text;
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_localassistant_qwentest_MainActivity_runQwenQuestion(
 JNIEnv *env, jclass, jbyteArray pathBytes,
-jbyteArray questionBytes, jint threads) {
+jbyteArray questionBytes, jint threads, jboolean codeMode) {
 try {
 if (pathBytes == nullptr || questionBytes == nullptr) {
 return fail(env, "Не указан файл модели или вопрос.");
@@ -76,9 +76,10 @@ if (vocab == nullptr) {
 return fail(env, "Не удалось прочитать словарь модели.");
 }
 
-constexpr int contextSize = 1024;
-constexpr int maxAnswerTokens = 192;
-constexpr int maxPromptTokens = contextSize - maxAnswerTokens;
+const bool workshop = codeMode == JNI_TRUE;
+const int contextSize = workshop ? 2048 : 1024;
+const int maxAnswerTokens = workshop ? 768 : 192;
+const int maxPromptTokens = contextSize - maxAnswerTokens;
 
 const std::string start = "<|" "im_start" "|>";
 const std::string end = "<|" "im_end" "|>";
@@ -94,8 +95,8 @@ const int count = llama_tokenize(
 vocab, text.data(), static_cast<int>(text.size()),
 buffer.data(), static_cast<int>(buffer.size()),
 false, parseSpecial);
-if (count < 0 ||
-tokens.size() + static_cast<std::size_t>(count) > maxPromptTokens) {
+if (count < 0 || tokens.size() + static_cast<std::size_t>(count)
+> static_cast<std::size_t>(maxPromptTokens)) {
 return false;
 }
 tokens.insert(tokens.end(), buffer.begin(), buffer.begin() + count);
