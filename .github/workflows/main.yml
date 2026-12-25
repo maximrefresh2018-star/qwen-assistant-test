@@ -1,5 +1,5 @@
 {
-"name": "Build Qwen test APK",
+"name": "Qwen APK (SDK preinstalled)",
 "on": {
 "push": { "branches": ["main"] },
 "workflow_dispatch": {}
@@ -17,10 +17,6 @@
 {
 "uses": "gradle/actions/setup-gradle@v4",
 "with": { "gradle-version": "8.9" }
-},
-{
-"name": "Install Android SDK packages",
-"run": "sdkmanager \"platforms;android-35\" \"build-tools;35.0.0\""
 },
 {
 "name": "Build debug APK",
