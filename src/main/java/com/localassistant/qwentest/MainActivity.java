@@ -459,7 +459,7 @@ private void sendEdit(Proposal p) {
 String key = getBuildKey();
 if (key == null || busy || proposal != p) return;
 proposal = null;
-runWork$buildStatus, "Сохраняю правку и запускаю сборку…", () -> {
+runWork(buildStatus, "Сохраняю правку и запускаю сборку…", () -> {
 JSONObject change = new JSONObject()
 .put("path", p.path).put("content", p.fullText);
 JSONObject body = new JSONObject().put("baseCommit", p.commit)
