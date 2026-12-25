@@ -121,6 +121,7 @@ generatedCode = state.getString("generatedCode", "");
 answer.setText(state.getString("answer", ""));
 }
 
+addBuildPanel(screen);
 setContentView(scroll);
 renderMode();
 }
@@ -198,6 +199,19 @@ startActivityForResult(intent, PICK_MODEL);
 @Override
 protected void onActivityResult(int requestCode, int resultCode, Intent data) {
 super.onActivityResult(requestCode, resultCode, data);
+
+if (requestCode == SAVE_APK) {
+if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+final Uri destination = data.getData();
+final String id = buildId;
+doBuildWork(() -> {
+saveApk(id, destination);
+return "APK сохранён. Открой его в приложении «Файлы».";
+});
+}
+return;
+}
+
 if (requestCode != PICK_MODEL || resultCode != RESULT_OK
 || data == null || data.getData() == null) {
 return;
@@ -391,6 +405,242 @@ return model;
 if (partial.exists()) {
 partial.delete();
 }
+}
+}
+
+private static final int SAVE_APK = 102;
+private static final String BUILD_URL =
+"https://qwen-build.maximrefresh2018.workers.dev/build";
+private EditText buildKey;
+private TextView buildStatus;
+private Button buildStart, buildCheck, buildSave;
+private String buildId = "";
+private boolean buildReady, buildBusy;
+
+private void addBuildPanel(LinearLayout screen) {
+TextView heading = new TextView(this);
+heading.setText("Сборка приложения");
+heading.setTextSize(22);
+screen.addView(heading);
+
+buildKey = new EditText(this);
+buildKey.setHint("BUILD_KEY");
+buildKey.setSingleLine(true);
+buildKey.setInputType(InputType.TYPE_CLASS_TEXT
+| InputType.TYPE_TEXT_VARIATION_PASSWORD);
+buildKey.setSaveEnabled(false);
+screen.addView(buildKey);
+
+buildStatus = new TextView(this);
+screen.addView(buildStatus);
+
+buildStart = new Button(this);
+buildStart.setText("Собрать тестовую версию");
+buildStart.setOnClickListener(v -> doBuildWork(() -> {
+org.json.JSONObject json = buildJson("", "POST");
+String id = json.optString("runId", "");
+if (!id.matches("[1-9][0-9]{0,19}")) {
+return "Сборка запрошена, но GitHub не вернул номер. "
++ "Не запускай её повторно только из-за этого сообщения.";
+}
+buildId = id;
+buildReady = false;
+preferences().edit().putString("last_build_id", id).apply();
+return "Сборка №" + id + " запрошена. Нажми «Проверить статус».";
+}));
+screen.addView(buildStart);
+
+buildCheck = new Button(this);
+buildCheck.setText("Проверить статус");
+buildCheck.setOnClickListener(v -> doBuildWork(() -> {
+org.json.JSONObject json = buildJson("/" + buildId, "GET");
+String st = json.optString("status");
+String result = json.optString("conclusion");
+buildReady = "completed".equals(st) && "success".equals(result)
+&& ("/build/" + buildId + "/download")
+.equals(json.optString("downloadPath"));
+if (buildReady) {
+return "Сборка готова. Нажми «Скачать APK».";
+}
+if ("completed".equals(st)) {
+return "Сборка завершена: " + result
++ ("success".equals(result) ? ". Архив недоступен." : "");
+}
+if ("in_progress".equals(st)) {
+return "Собирается. Проверь статус чуть позже.";
+}
+return "Статус: " + st + ". Проверь чуть позже.";
+}));
+screen.addView(buildCheck);
+
+buildSave = new Button(this);
+buildSave.setText("Скачать APK");
+buildSave.setOnClickListener(v -> {
+if (!hasBuildKey()) {
+return;
+}
+Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+intent.addCategory(Intent.CATEGORY_OPENABLE);
+intent.setType("application/vnd.android.package-archive");
+intent.putExtra(Intent.EXTRA_TITLE, "qwen-" + buildId + ".apk");
+startActivityForResult(intent, SAVE_APK);
+});
+screen.addView(buildSave);
+
+buildId = preferences().getString("last_build_id", "");
+buildStatus.setText(buildId.isEmpty() ? "Введи ключ и запусти сборку."
+: "Последняя сборка №" + buildId + ". Проверь статус.");
+updateBuildButtons();
+}
+
+private boolean hasBuildKey() {
+if (!buildKey.getText().toString().trim().isEmpty()) {
+return true;
+}
+buildKey.setError("Введи BUILD_KEY");
+return false;
+}
+
+private void updateBuildButtons() {
+buildStart.setEnabled(!buildBusy);
+buildCheck.setEnabled(!buildBusy && !buildId.isEmpty());
+buildSave.setEnabled(!buildBusy && buildReady);
+buildKey.setEnabled(!buildBusy);
+}
+
+private interface BuildWork {
+String run() throws Exception;
+}
+
+private String requestKey;
+
+private void doBuildWork(BuildWork work) {
+if (buildBusy || !hasBuildKey()) {
+return;
+}
+requestKey = buildKey.getText().toString().trim();
+buildBusy = true;
+updateBuildButtons();
+buildStatus.setText("Запрос к серверу…");
+
+new Thread(() -> {
+String message;
+try {
+message = work.run();
+} catch (Exception e) {
+message = e instanceof IOException && e.getMessage() != null
+&& e.getMessage().startsWith("QW: ")
+? e.getMessage().substring(4)
+: "Не удалось выполнить запрос. "
++ "Проверь интернет или выбранное место сохранения.";
+} finally {
+requestKey = null;
+}
+
+final String result = message;
+runOnUiThread(() -> {
+if (isDestroyed()) {
+return;
+}
+buildBusy = false;
+buildStatus.setText(result);
+updateBuildButtons();
+});
+}, "qwen-build").start();
+}
+
+private java.net.HttpURLConnection openBuild(String path, String method)
+throws IOException {
+java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+new java.net.URL(BUILD_URL + path).openConnection();
+c.setInstanceFollowRedirects(false);
+c.setConnectTimeout(15000);
+c.setReadTimeout(60000);
+c.setRequestMethod(method);
+c.setRequestProperty("Authorization", "Bearer " + requestKey);
+return c;
+}
+
+private void requireBuildSuccess(java.net.HttpURLConnection c) throws IOException {
+int code = c.getResponseCode();
+if (code == 401) {
+throw new IOException("QW: Worker не принял BUILD_KEY.");
+}
+if (code < 200 || code >= 300) {
+throw new IOException("QW: Worker вернул HTTP " + code + ".");
+}
+}
+
+private org.json.JSONObject buildJson(String path, String method) throws Exception {
+java.net.HttpURLConnection c = openBuild(path, method);
+try {
+requireBuildSuccess(c);
+try (InputStream in = c.getInputStream();
+java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+transferBuild(in, out, 65536);
+return new org.json.JSONObject(
+new String(out.toByteArray(), StandardCharsets.UTF_8));
+}
+} finally {
+c.disconnect();
+}
+}
+
+private void saveApk(String id, Uri destination) throws IOException {
+File temp = File.createTempFile("qwen-build-", ".apk", getCacheDir());
+java.net.HttpURLConnection c = null;
+try {
+c = openBuild("/" + id + "/download", "GET");
+requireBuildSuccess(c);
+
+try (java.util.zip.ZipInputStream zip =
+new java.util.zip.ZipInputStream(c.getInputStream())) {
+java.util.zip.ZipEntry entry;
+boolean found = false;
+while ((entry = zip.getNextEntry()) != null) {
+if (entry.isDirectory()) {
+continue;
+}
+if (!entry.getName().endsWith(".apk") || found) {
+throw new IOException("QW: Ожидался архив с одним APK.");
+}
+try (FileOutputStream out = new FileOutputStream(temp)) {
+transferBuild(zip, out, 256L * 1024 * 1024);
+}
+found = true;
+}
+if (!found || temp.length() == 0) {
+throw new IOException("QW: В архиве нет APK.");
+}
+}
+
+try (InputStream in = new java.io.FileInputStream(temp);
+java.io.OutputStream out =
+getContentResolver().openOutputStream(destination, "w")) {
+if (out == null) {
+throw new IOException("QW: Не удалось открыть файл для сохранения.");
+}
+transferBuild(in, out, 256L * 1024 * 1024);
+}
+} finally {
+if (c != null) {
+c.disconnect();
+}
+temp.delete();
+}
+}
+
+private static void transferBuild(InputStream in, java.io.OutputStream out, long limit)
+throws IOException {
+byte[] buffer = new byte[16384];
+long total = 0;
+int n;
+while ((n = in.read(buffer)) != -1) {
+total += n;
+if (total > limit) {
+throw new IOException("QW: Файл превышает лимит размера.");
+}
+out.write(buffer, 0, n);
 }
 }
 }
