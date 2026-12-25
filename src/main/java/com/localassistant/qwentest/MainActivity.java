@@ -417,13 +417,13 @@ String replacement = infer(uri, prompt, true);
 
 if (replacement.equals("CANNOT_EDIT") || replacement.contains("```")
 || replacement.indexOf('\0') >= 0
-|| $before.indexOf('\n') < 0 && replacement.indexOf('\n') >= 0$) {
+|| (before.indexOf('\n') < 0 && replacement.indexOf('\n') >= 0)) {
 throw problem("Qwen не предложила точную замену. "
 + "Разбей задачу на меньшие правки.");
 }
 int indent = 0;
-while $indent < before.length()
-&& (before.charAt(indent) == ' ' || before.charAt(indent) == '\t')$ {
+while (indent < before.length()
+&& (before.charAt(indent) == ' ' || before.charAt(indent) == '\t')) {
 indent++;
 }
 replacement = before.substring(0, indent) + replacement;
@@ -448,8 +448,8 @@ return;
 }
 new AlertDialog.Builder(this)
 .setTitle("Применить правку и собрать APK?")
-.setMessage$"Файл: " + p.path
-+ "\nWorker создаст отдельную тестовую ветку. main не изменится."$
+.setMessage("Файл: " + p.path
++ "\nWorker создаст отдельную тестовую ветку. main не изменится.")
 .setNegativeButton("Отмена", null)
 .setPositiveButton("Применить и собрать", (d, w) -> sendEdit(p))
 .show();
@@ -484,7 +484,7 @@ buildStatus.setText("Правка сохранена, но GitHub не верн�
 buildStatus.setText("Сборка с правкой №" + buildId
 + " запрошена. Нажми «Проверить статус».");
 }
-}$;
+});
 }
 
 private void startRegularBuild() {
