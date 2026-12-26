@@ -121,6 +121,8 @@ private void switchMode(boolean next) {
     proposal = null;
     answer.setText("");
     while (chat.indexOfChild(status) > 0) chat.removeViewAt(0);
+    status.setText("");
+    if (!workshop) restoreQuestions();
     renderMode();
     scroll.scrollTo(0, 0);
 }
@@ -284,14 +286,48 @@ protected void onDestroy() {
     super.onDestroy();
 }
 
-private void showRequest(String text) {
+private JSONArray questionHistory = new JSONArray();
+
+private void rememberQuestionMessage(boolean user, String text) {
+    questionHistory.put(new JSONArray().put(user).put(text));
+    preferences().edit().putString("question_history_v1", questionHistory.toString()).apply();
+    showMessage(text, user);
+}
+
+private void restoreQuestions() {
+    for (int i = 0; i < questionHistory.length(); i++) {
+        JSONArray entry = questionHistory.optJSONArray(i);
+        if (entry != null) showMessage(entry.optString(1), entry.optBoolean(0));
+    }
+}
+
+private String followUpPrompt(String prompt) {
+    String recent = "";
+    for (int i = questionHistory.length() - 2; i >= 0; i--) {
+        JSONArray reply = questionHistory.optJSONArray(i + 1);
+        JSONArray request = questionHistory.optJSONArray(i);
+        if (request == null || reply == null || !request.optBoolean(0)
+                || reply.optBoolean(0)) continue;
+        String pair = "Пользователь: " + request.optString(1)
+                + "\nQwen: " + reply.optString(1) + "\n";
+        String candidate = pair + recent;
+        if (utf8Size(candidate + "Пользователь: " + prompt) > MAX_INPUT_BYTES) break;
+        recent = candidate;
+        i--;
+    }
+    return recent.isEmpty() ? prompt : recent + "Пользователь: " + prompt;
+}
+
+private void showRequest(String text) { showMessage(text, true); }
+
+private void showMessage(String text, boolean user) {
     TextView bubble = new TextView(this);
-    bubble.setText(text); bubble.setTextSize(16); bubble.setTextColor(0xfff5f5f5);
+    bubble.setText(text); bubble.setTextIsSelectable(!user); bubble.setTextSize(16); bubble.setTextColor(0xfff5f5f5);
     bubble.setPadding(dp(14),dp(10),dp(14),dp(10));
     round(bubble, PANEL);
     bubble.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 3 / 4);
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2,-2);
-    p.gravity = android.view.Gravity.RIGHT; p.bottomMargin = dp(8);
+    p.gravity = user ? android.view.Gravity.RIGHT : android.view.Gravity.LEFT; p.bottomMargin = dp(8);
     chat.addView(bubble, chat.indexOfChild(status), p);
 }
 
@@ -419,6 +455,11 @@ saveId = state.getString("saveId", "");
 saveCommit = state.getString("saveCommit", "");
 choosingDestination = state.getBoolean("choosingDestination");
 }
+
+try {
+    questionHistory = new JSONArray(preferences().getString("question_history_v1", "[]"));
+} catch (org.json.JSONException ignored) { }
+if (!workshop) restoreQuestions();
 
 if (!pendingBranch.isEmpty()) {
 buildStatus.setText("GitHub не вернул номер запуска. Тестовая ветка: "
@@ -625,13 +666,17 @@ if (prompt.isEmpty()) {
 question.setError("Введи вопрос");
 return;
 }
-showRequest(prompt);
+if (utf8Size(prompt) > MAX_INPUT_BYTES) {
+question.setError("Сократи вопрос: он превышает 4096 байт");
+return;
+}
+String contextualPrompt = followUpPrompt(prompt);
+rememberQuestionMessage(true, prompt);
 question.setText("");
-answer.setText("");
 runWork(status, "Qwen готовит ответ…",
-() -> infer(uri, prompt, false), result -> {
-status.setText("Ответ Qwen");
-answer.setText(result);
+() -> infer(uri, contextualPrompt, false), result -> {
+status.setText("");
+rememberQuestionMessage(false, result);
 });
 return;
 }
