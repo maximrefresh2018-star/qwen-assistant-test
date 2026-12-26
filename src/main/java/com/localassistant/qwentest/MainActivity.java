@@ -171,6 +171,7 @@ public void onRequestPermissionsResult(int requestCode, String[] permissions, in
 }
 
 private void startVoice() {
+    if (speech != null) speech.stop();
     final EditText target = workshop ? task : question;
     try {
         final SpeechRecognizer active = SpeechRecognizer.createSpeechRecognizer(this);
@@ -276,14 +277,53 @@ private void cancelVoice() {
 
 @Override
 protected void onStop() {
+    speechVisible = false;
+    if (speech != null) speech.stop();
     cancelVoice();
     super.onStop();
 }
 
 @Override
 protected void onDestroy() {
+    if (speech != null) { speech.shutdown(); speech = null; }
     releaseVoice();
     super.onDestroy();
+}
+
+private android.speech.tts.TextToSpeech speech;
+private boolean speechReady, speechVisible;
+
+@Override
+protected void onStart() {
+    super.onStart();
+    speechVisible = true;
+}
+
+private void initSpeech() {
+    speech = new android.speech.tts.TextToSpeech(this, status -> runOnUiThread(() -> {
+        if (speech == null || isDestroyed() || status != android.speech.tts.TextToSpeech.SUCCESS) return;
+        speechReady = speech.setLanguage(java.util.Locale.forLanguageTag("ru-RU")) >= 0;
+    }));
+}
+
+private void speakAnswer(String text) {
+    if (!speechVisible || workshop) return;
+    if (!speechReady || speech == null) {
+        android.widget.Toast.makeText(this, "Русская озвучка недоступна. Проверь синтез речи в настройках Android.", android.widget.Toast.LENGTH_SHORT).show();
+        return;
+    }
+    int limit = android.speech.tts.TextToSpeech.getMaxSpeechInputLength();
+    for (int start = 0; start < text.length();) {
+        int end = Math.min(start + limit, text.length());
+        if (end < text.length()) {
+            int space = text.lastIndexOf(' ', end - 1);
+            if (space > start) end = space + 1;
+            else if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        }
+        int mode = start == 0 ? android.speech.tts.TextToSpeech.QUEUE_FLUSH : android.speech.tts.TextToSpeech.QUEUE_ADD;
+        if (speech.speak(text.substring(start, end), mode, null, "answer-" + start) == android.speech.tts.TextToSpeech.ERROR) break;
+        start = end;
+    }
 }
 
 private JSONArray questionHistory = new JSONArray();
@@ -374,6 +414,7 @@ return getPreferences(MODE_PRIVATE);
 protected void onCreate(Bundle state) {
 setTheme(android.R.style.Theme_Material_NoActionBar);
 super.onCreate(state);
+initSpeech();
 
 workshop = true;
 getWindow().setStatusBarColor(BG);
@@ -677,6 +718,7 @@ runWork(status, "Qwen готовит ответ…",
 () -> infer(uri, contextualPrompt, false), result -> {
 status.setText("");
 rememberQuestionMessage(false, result);
+speakAnswer(result);
 });
 return;
 }
