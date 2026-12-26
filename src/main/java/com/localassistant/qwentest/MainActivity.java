@@ -2,6 +2,9 @@ package com.localassistant.qwentest;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.speech.RecognizerIntent;
+import android.content.ActivityNotFoundException;
+import android.widget.Toast;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -40,6 +43,12 @@ import java.util.zip.ZipInputStream;
 public class MainActivity extends Activity {
 private static final int PICK_MODEL = 101;
 private static final int SAVE_APK = 102;
+private static final int VOICE = 103;
+private static final int BG = 0xff101522, PANEL = 0xff202a3d, ACCENT = 0xffb7cbff;
+private LinearLayout home, settingsPage;
+private EditText settingsKey;
+private Button questionsTab, workshopTab, mic;
+private boolean voiceWorkshop;
 private static final int MAX_INPUT_BYTES = 4096;
 private static final int MAX_SOURCE_BYTES = 256 * 1024;
 private static final long MAX_APK_BYTES = 256L * 1024 * 1024;
@@ -75,21 +84,49 @@ private void round(View v, int color) {
     bg.setColor(color); bg.setCornerRadius(dp(22)); v.setBackground(bg);
 }
 private void settings() {
-    EditText key = new EditText(this);
-    key.setSingleLine(true);
-    key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-    key.setHint("Пароль сборки"); key.setText(sessionKey); key.setSaveEnabled(false);
-    new AlertDialog.Builder(this).setTitle("Настройки").setView(key)
-        .setPositiveButton("Сохранить пароль", (d,w) -> sessionKey = key.getText().toString().trim())
-        .setNeutralButton("Модель GGUF", (d,w) -> { if (!busy) pickModel(); })
-        .setNegativeButton(workshop ? "Офлайн-чат" : "Мастерская", (d,w) -> { if (!busy) { workshop = !workshop; proposal = null; answer.setText(""); renderMode(); } })
-        .show();
+    settingsKey.setText(sessionKey);
+    home.setVisibility(View.GONE);
+    settingsPage.setVisibility(View.VISIBLE);
+}
+private void closeSettings() {
+    ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+        .hideSoftInputFromWindow(settingsKey.getWindowToken(), 0);
+    settingsKey.setText("");
+    settingsPage.setVisibility(View.GONE);
+    home.setVisibility(View.VISIBLE);
+    updateControls();
+}
+@Override public void onBackPressed() {
+    if (settingsPage.getVisibility() == View.VISIBLE) closeSettings();
+    else super.onBackPressed();
+}
+private void switchMode(boolean next) {
+    if (busy || choosingDestination || workshop == next) return;
+    workshop = next;
+    expanded = false;
+    proposal = null;
+    answer.setText("");
+    while (chat.indexOfChild(status) > 0) chat.removeViewAt(0);
+    renderMode();
+    scroll.scrollTo(0, 0);
+}
+private void dictate() {
+    if (busy || choosingDestination) return;
+    voiceWorkshop = workshop;
+    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
+    intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Продиктуй текст");
+    try { startActivityForResult(intent, VOICE); }
+    catch (ActivityNotFoundException | SecurityException e) {
+        Toast.makeText(this, "Распознавание речи недоступно", Toast.LENGTH_LONG).show();
+    }
 }
 private void showRequest(String text) {
     TextView bubble = new TextView(this);
     bubble.setText(text); bubble.setTextSize(16); bubble.setTextColor(0xfff5f5f5);
     bubble.setPadding(dp(14),dp(10),dp(14),dp(10));
-    round(bubble, 0xff303030);
+    round(bubble, PANEL);
     bubble.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 3 / 4);
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2,-2);
     p.gravity = android.view.Gravity.RIGHT; p.bottomMargin = dp(8);
@@ -137,16 +174,20 @@ return getPreferences(MODE_PRIVATE);
 
 @Override
 protected void onCreate(Bundle state) {
+setTheme(android.R.style.Theme_Material_NoActionBar);
 super.onCreate(state);
 
 workshop = true;
-getWindow().setStatusBarColor(0xff181818);
-getWindow().setNavigationBarColor(0xff181818);
+getWindow().setStatusBarColor(BG);
+getWindow().setNavigationBarColor(BG);
 getWindow().getDecorView().setSystemUiVisibility(0);
 getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+android.widget.FrameLayout shell = new android.widget.FrameLayout(this);
 LinearLayout root = new LinearLayout(this);
+home = root;
+shell.addView(root, new android.widget.FrameLayout.LayoutParams(-1,-1));
 root.setOrientation(LinearLayout.VERTICAL);
-root.setBackgroundColor(0xff181818);
+root.setBackgroundColor(BG);
 root.setPadding(dp(16),dp(8),dp(16),dp(10));
 LinearLayout header = new LinearLayout(this);
 header.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -156,6 +197,14 @@ title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
 Button gear = button(header,"⚙",this::settings);
 gear.setContentDescription("Настройки");
 gear.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
+LinearLayout tabs = new LinearLayout(this);
+root.addView(tabs);
+questionsTab = button(tabs,"Вопросы",() -> switchMode(false));
+workshopTab = button(tabs,"Мастерская",() -> switchMode(true));
+LinearLayout.LayoutParams firstTab = new LinearLayout.LayoutParams(0,dp(48),1);
+firstTab.rightMargin = dp(8);
+questionsTab.setLayoutParams(firstTab);
+workshopTab.setLayoutParams(new LinearLayout.LayoutParams(0,dp(48),1));
 scroll = new ScrollView(this);
 root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
 chat = new LinearLayout(this);
@@ -165,6 +214,8 @@ scroll.addView(chat);
 status = label(chat,"",16);
 answer = label(chat,"",15);
 answer.setTextIsSelectable(true);
+answer.setPadding(dp(14),dp(12),dp(14),dp(12));
+round(answer,PANEL);
 details = button(chat,"Показать изменения",() -> { expanded = !expanded; updateControls(); });
 copy = button(chat,"Скопировать код",() -> {
     ClipboardManager clipboard = getSystemService(ClipboardManager.class);
@@ -172,19 +223,24 @@ copy = button(chat,"Скопировать код",() -> {
 });
 apply = button(chat,"Подтвердить и собрать",this::confirmApply);
 buildStatus = label(chat,"",15);
+buildStatus.setPadding(dp(14),dp(12),dp(14),dp(12));
+round(buildStatus,PANEL);
 buildCheck = button(chat,"Проверить статус",this::checkBuild);
 buildSave = button(chat,"Скачать APK",this::pickApkDestination);
 LinearLayout composer = new LinearLayout(this);
 composer.setGravity(android.view.Gravity.CENTER_VERTICAL);
 composer.setPadding(dp(8),0,dp(4),0);
-round(composer,0xff303030);
+round(composer,PANEL);
 root.addView(composer);
 question = input(composer,1001,"Напиши вопрос");
 task = input(composer,1002,"Что хочешь изменить?");
+mic = button(composer,"🎙",this::dictate);
+mic.setContentDescription("Голосовой ввод");
+mic.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
 send = button(composer,"↑",this::submit);
 send.setTextSize(22);
-send.setTextColor(0xff181818);
-round(send,0xffeeeeee);
+send.setTextColor(BG);
+round(send,ACCENT);
 send.setLayoutParams(new LinearLayout.LayoutParams(dp(46),dp(46)));
 
 buildId = preferences().getString("last_build_id", "");
@@ -194,6 +250,7 @@ if (!RUN_ID.matcher(buildId).matches()) buildId = "";
 if (!SHA.matcher(buildCommit).matches()) buildCommit = "";
 if (state != null) {
 workshop = state.getBoolean("workshop");
+voiceWorkshop = state.getBoolean("voiceWorkshop", workshop);
 saveId = state.getString("saveId", "");
 saveCommit = state.getString("saveCommit", "");
 choosingDestination = state.getBoolean("choosingDestination");
@@ -207,7 +264,35 @@ buildStatus.setText(buildId.isEmpty() ? ""
 : "Последняя сборка №" + buildId + ". Проверь статус.");
 }
 
-setContentView(root);
+ScrollView settingsScroll = new ScrollView(this);
+settingsScroll.setFillViewport(true);
+settingsPage = new LinearLayout(this);
+// The scroll container is the screen; the panel holds its controls.
+settingsPage.setOrientation(LinearLayout.VERTICAL);
+settingsPage.setBackgroundColor(BG);
+settingsPage.addView(settingsScroll, new LinearLayout.LayoutParams(-1,0,1));
+LinearLayout panel = new LinearLayout(this);
+panel.setOrientation(LinearLayout.VERTICAL);
+panel.setPadding(dp(16),dp(12),dp(16),dp(16));
+settingsScroll.addView(panel);
+button(panel,"‹ Назад",this::closeSettings);
+label(panel,"Настройки",26);
+label(panel,"Сборка · пароль хранится только до закрытия приложения",15);
+settingsKey = new EditText(this);
+settingsKey.setHint("Пароль сборки");
+settingsKey.setSingleLine(true);
+settingsKey.setSaveEnabled(false);
+settingsKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+panel.addView(settingsKey,new LinearLayout.LayoutParams(-1,dp(56)));
+button(panel,"Сохранить пароль",() -> {
+    sessionKey = settingsKey.getText().toString().trim();
+    closeSettings();
+});
+label(panel,"Офлайн-модель",18);
+button(panel,"Выбрать GGUF",() -> { if (!busy && !choosingDestination) pickModel(); });
+settingsPage.setVisibility(View.GONE);
+shell.addView(settingsPage,new android.widget.FrameLayout.LayoutParams(-1,-1));
+setContentView(shell);
 renderMode();
 }
 
@@ -215,6 +300,7 @@ renderMode();
 protected void onSaveInstanceState(Bundle state) {
 super.onSaveInstanceState(state);
 state.putBoolean("workshop", workshop);
+state.putBoolean("voiceWorkshop", voiceWorkshop);
 state.putString("saveId", saveId);
 state.putString("saveCommit", saveCommit);
 state.putBoolean("choosingDestination", choosingDestination);
@@ -224,7 +310,7 @@ private TextView label(LinearLayout parent, String text, int size) {
 TextView view = new TextView(this);
 view.setText(text);
 view.setTextSize(size);
-view.setTextColor(0xffeeeeee);
+view.setTextColor(0xffeef3ff);
 view.setPadding(0,dp(8),0,dp(8));
 parent.addView(view);
 return view;
@@ -234,8 +320,8 @@ private Button button(LinearLayout parent, String text, Runnable action) {
 Button button = new Button(this);
 button.setText(text);
 button.setAllCaps(false);
-button.setTextColor(0xffeeeeee);
-round(button,0xff303030);
+button.setTextColor(0xffeef3ff);
+round(button,PANEL);
 button.setOnClickListener(v -> action.run());
 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1,-2);
 lp.bottomMargin = dp(6);
@@ -249,7 +335,7 @@ view.setId(id);
 view.setHint(hint);
 view.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
 view.setMinLines(1);
-view.setTextColor(0xffeeeeee);
+view.setTextColor(0xffeef3ff);
 view.setHintTextColor(0xffbbbbbb);
 view.setBackgroundColor(0x00000000);
 view.setMaxLines(5);
@@ -260,6 +346,12 @@ return view;
 private void renderMode() {
 title.setText(workshop ? "Мастерская" : "Qwen офлайн");
 
+round(questionsTab, workshop ? PANEL : ACCENT);
+round(workshopTab, workshop ? ACCENT : PANEL);
+questionsTab.setTextColor(workshop ? 0xffeef3ff : BG);
+workshopTab.setTextColor(workshop ? BG : 0xffeef3ff);
+questionsTab.setSelected(!workshop);
+workshopTab.setSelected(workshop);
 send.setContentDescription(workshop ? "Предложить правку" : "Отправить");
 question.setVisibility(workshop ? View.GONE : View.VISIBLE);
 task.setVisibility(workshop ? View.VISIBLE : View.GONE);
@@ -274,6 +366,10 @@ private void updateControls() {
 boolean idle = !busy && !choosingDestination;
 
 
+mic.setEnabled(idle);
+mic.setAlpha(idle ? 1f : .45f);
+questionsTab.setEnabled(idle);
+workshopTab.setEnabled(idle);
 question.setEnabled(idle);
 task.setEnabled(idle);
 send.setEnabled(idle && preferences().contains(MODEL_URI));
@@ -307,6 +403,18 @@ startActivityForResult(intent, PICK_MODEL);
 @Override
 protected void onActivityResult(int requestCode, int resultCode, Intent data) {
 super.onActivityResult(requestCode, resultCode, data);
+
+if (requestCode == VOICE) {
+    if (resultCode != RESULT_OK || data == null) return;
+    ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+    if (results == null || results.isEmpty() || results.get(0) == null) return;
+    String spoken = results.get(0).trim();
+    if (spoken.isEmpty()) return;
+    EditText field = voiceWorkshop ? task : question;
+    field.append((field.length() == 0 || Character.isWhitespace(field.getText().charAt(field.length()-1)) ? "" : " ") + spoken);
+    field.setSelection(field.length());
+    return;
+}
 
 if (requestCode == SAVE_APK) {
 choosingDestination = false;
@@ -345,6 +453,7 @@ edit.remove(COPIED_URI);
 edit.apply();
 proposal = null;
 answer.setText("");
+if (settingsPage.getVisibility() == View.VISIBLE) closeSettings();
 renderMode();
 } catch (SecurityException e) {
 status.setText("Не удалось сохранить доступ. Выбери GGUF из «Загрузок».");
@@ -540,23 +649,6 @@ buildStatus.setText("Правка сохранена, но GitHub не верн�
 buildStatus.setText("Сборка с правкой №" + buildId
 + " запрошена. Нажми «Проверить статус».");
 }
-});
-}
-
-private void startRegularBuild() {
-String key = getBuildKey();
-if (key == null) return;
-runWork(buildStatus, "Запрашиваю сборку из main…",
-() -> workerJson(key, "/build", new JSONObject()), data -> {
-String id = data.optString("runId");
-if (!RUN_ID.matcher(id).matches()) {
-buildStatus.setText("Сборка запрошена, но GitHub не вернул "
-+ "номер. Проверь GitHub Actions.");
-return;
-}
-rememberBuild(id, "", "");
-buildStatus.setText("Сборка №" + id
-+ " запрошена. Нажми «Проверить статус».");
 });
 }
 
