@@ -2,8 +2,12 @@ package com.localassistant.qwentest;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
-import android.content.ActivityNotFoundException;
+import android.speech.SpeechRecognizer;
 import android.widget.Toast;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -43,12 +47,20 @@ import java.util.zip.ZipInputStream;
 public class MainActivity extends Activity {
 private static final int PICK_MODEL = 101;
 private static final int SAVE_APK = 102;
-private static final int VOICE = 103;
+private static final int RECORD_AUDIO_REQUEST = 103;
+private static final long VOICE_TIMEOUT_MS = 60000L;
 private static final int BG = 0xff101522, PANEL = 0xff202a3d, ACCENT = 0xffb7cbff;
 private LinearLayout home, settingsPage;
 private EditText settingsKey;
 private Button questionsTab, workshopTab, mic;
-private boolean voiceWorkshop;
+private SpeechRecognizer speech;
+private TextView voiceStatus;
+private boolean voiceProcessing;
+private boolean pendingVoicePermission;
+private boolean permissionWorkshop;
+private final Runnable speechTimeout = () -> {
+    if (speech != null) finishVoice("Диктовка не завершилась. Попробуй ещё раз.");
+};
 private static final int MAX_INPUT_BYTES = 4096;
 private static final int MAX_SOURCE_BYTES = 256 * 1024;
 private static final long MAX_APK_BYTES = 256L * 1024 * 1024;
@@ -84,6 +96,7 @@ private void round(View v, int color) {
     bg.setColor(color); bg.setCornerRadius(dp(22)); v.setBackground(bg);
 }
 private void settings() {
+    cancelVoice();
     settingsKey.setText(sessionKey);
     home.setVisibility(View.GONE);
     settingsPage.setVisibility(View.VISIBLE);
@@ -102,6 +115,7 @@ private void closeSettings() {
 }
 private void switchMode(boolean next) {
     if (busy || choosingDestination || workshop == next) return;
+    cancelVoice();
     workshop = next;
     expanded = false;
     proposal = null;
@@ -111,17 +125,165 @@ private void switchMode(boolean next) {
     scroll.scrollTo(0, 0);
 }
 private void dictate() {
-    if (busy || choosingDestination) return;
-    voiceWorkshop = workshop;
-    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
-    intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Продиктуй текст");
-    try { startActivityForResult(intent, VOICE); }
-    catch (ActivityNotFoundException | SecurityException e) {
-        Toast.makeText(this, "Распознавание речи недоступно", Toast.LENGTH_LONG).show();
+    if (speech != null) {
+        if (!voiceProcessing) {
+            voiceProcessing = true;
+            showVoiceStatus("Распознаю…");
+            updateControls();
+            try {
+                speech.stopListening();
+            } catch (RuntimeException e) {
+                finishVoice("Не удалось завершить диктовку. Попробуй ещё раз.");
+            }
+        }
+        return;
+    }
+    if (busy || choosingDestination || pendingVoicePermission) return;
+    if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+        showVoiceStatus("На телефоне нет доступного сервиса распознавания речи.");
+        return;
+    }
+    if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+        pendingVoicePermission = true;
+        permissionWorkshop = workshop;
+        requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, RECORD_AUDIO_REQUEST);
+        return;
+    }
+    startVoice();
+}
+
+@Override
+public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    if (requestCode != RECORD_AUDIO_REQUEST || !pendingVoicePermission) return;
+    pendingVoicePermission = false;
+    if (isFinishing() || isDestroyed() || workshop != permissionWorkshop
+            || settingsPage.getVisibility() == View.VISIBLE || busy || choosingDestination) return;
+    if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        startVoice();
+    } else {
+        showVoiceStatus("Разреши доступ к микрофону в настройках Android для голосового ввода.");
     }
 }
+
+private void startVoice() {
+    final EditText target = workshop ? task : question;
+    try {
+        final SpeechRecognizer active = SpeechRecognizer.createSpeechRecognizer(this);
+        speech = active;
+        voiceProcessing = false;
+        active.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) {
+                if (speech == active && !voiceProcessing) showVoiceStatus("Слушаю…");
+            }
+            @Override public void onBeginningOfSpeech() {
+                if (speech == active && !voiceProcessing) showVoiceStatus("Слушаю…");
+            }
+            @Override public void onRmsChanged(float rmsdB) {}
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() {
+                if (speech != active) return;
+                voiceProcessing = true;
+                showVoiceStatus("Распознаю…");
+                updateControls();
+            }
+            @Override public void onError(int error) {
+                if (speech == active) finishVoice(voiceError(error));
+            }
+            @Override public void onResults(Bundle result) {
+                if (speech != active) return;
+                ArrayList<String> words = result == null ? null
+                        : result.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                String spoken = words == null || words.isEmpty() || words.get(0) == null
+                        ? "" : words.get(0).trim();
+                if (spoken.isEmpty()) {
+                    finishVoice("Не удалось разобрать речь. Попробуй ещё раз.");
+                    return;
+                }
+                int end = target.length();
+                if (end > 0 && !Character.isWhitespace(target.getText().charAt(end - 1))) {
+                    target.append(" ");
+                }
+                target.append(spoken);
+                target.setSelection(target.length());
+                finishVoice("");
+            }
+            @Override public void onPartialResults(Bundle partialResults) {}
+            @Override public void onEvent(int eventType, Bundle params) {}
+        });
+        Intent config = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        config.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        config.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
+        config.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        showVoiceStatus("Включаю микрофон…");
+        updateControls();
+        voiceStatus.postDelayed(speechTimeout, VOICE_TIMEOUT_MS);
+        active.startListening(config);
+    } catch (SecurityException e) {
+        finishVoice(voiceError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS));
+    } catch (RuntimeException e) {
+        finishVoice("Не удалось включить распознавание речи на этом телефоне.");
+    }
+}
+
+private String voiceError(int error) {
+    switch (error) {
+        case SpeechRecognizer.ERROR_NO_MATCH:
+        case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+            return "Не удалось разобрать речь. Попробуй ещё раз.";
+        case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+            return "Проверь разрешение на микрофон в настройках Android.";
+        case SpeechRecognizer.ERROR_AUDIO:
+            return "Не удалось записать звук. Проверь, доступен ли микрофон.";
+        case SpeechRecognizer.ERROR_NETWORK:
+        case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+            return "Сервис распознавания не отвечает. Проверь подключение.";
+        case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+            return "Сервис распознавания занят. Попробуй ещё раз.";
+        default:
+            return "Распознавание речи недоступно. Попробуй ещё раз.";
+    }
+}
+
+private void showVoiceStatus(String text) {
+    voiceStatus.setText(text);
+    voiceStatus.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+}
+
+private void releaseVoice() {
+    voiceStatus.removeCallbacks(speechTimeout);
+    SpeechRecognizer active = speech;
+    speech = null;
+    voiceProcessing = false;
+    if (active != null) {
+        try { active.destroy(); } catch (RuntimeException ignored) { }
+    }
+}
+
+private void finishVoice(String message) {
+    releaseVoice();
+    showVoiceStatus(message);
+    updateControls();
+}
+
+private void cancelVoice() {
+    finishVoice("");
+}
+
+@Override
+protected void onStop() {
+    cancelVoice();
+    super.onStop();
+}
+
+@Override
+protected void onDestroy() {
+    releaseVoice();
+    super.onDestroy();
+}
+
 private void showRequest(String text) {
     TextView bubble = new TextView(this);
     bubble.setText(text); bubble.setTextSize(16); bubble.setTextColor(0xfff5f5f5);
@@ -227,6 +389,9 @@ buildStatus.setPadding(dp(14),dp(12),dp(14),dp(12));
 round(buildStatus,PANEL);
 buildCheck = button(chat,"Проверить статус",this::checkBuild);
 buildSave = button(chat,"Скачать APK",this::pickApkDestination);
+voiceStatus = label(root,"",14);
+voiceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+voiceStatus.setVisibility(View.GONE);
 LinearLayout composer = new LinearLayout(this);
 composer.setGravity(android.view.Gravity.CENTER_VERTICAL);
 composer.setPadding(dp(8),0,dp(4),0);
@@ -250,7 +415,6 @@ if (!RUN_ID.matcher(buildId).matches()) buildId = "";
 if (!SHA.matcher(buildCommit).matches()) buildCommit = "";
 if (state != null) {
 workshop = state.getBoolean("workshop");
-voiceWorkshop = state.getBoolean("voiceWorkshop", workshop);
 saveId = state.getString("saveId", "");
 saveCommit = state.getString("saveCommit", "");
 choosingDestination = state.getBoolean("choosingDestination");
@@ -300,7 +464,6 @@ renderMode();
 protected void onSaveInstanceState(Bundle state) {
 super.onSaveInstanceState(state);
 state.putBoolean("workshop", workshop);
-state.putBoolean("voiceWorkshop", voiceWorkshop);
 state.putString("saveId", saveId);
 state.putString("saveCommit", saveCommit);
 state.putBoolean("choosingDestination", choosingDestination);
@@ -366,13 +529,17 @@ private void updateControls() {
 boolean idle = !busy && !choosingDestination;
 
 
-mic.setEnabled(idle);
-mic.setAlpha(idle ? 1f : .45f);
+boolean dictating = speech != null;
+mic.setEnabled(idle && !voiceProcessing);
+mic.setAlpha(mic.isEnabled() ? 1f : .45f);
+mic.setText(dictating ? "■" : "🎙");
+mic.setContentDescription(dictating
+        ? (voiceProcessing ? "Распознаю речь" : "Завершить диктовку") : "Голосовой ввод");
 questionsTab.setEnabled(idle);
 workshopTab.setEnabled(idle);
 question.setEnabled(idle);
 task.setEnabled(idle);
-send.setEnabled(idle && preferences().contains(MODEL_URI));
+send.setEnabled(idle && !dictating && preferences().contains(MODEL_URI));
 boolean has = workshop && proposal != null;
 details.setVisibility(has ? View.VISIBLE : View.GONE);
 details.setText(expanded ? "Скрыть изменения" : "Показать изменения");
@@ -403,18 +570,6 @@ startActivityForResult(intent, PICK_MODEL);
 @Override
 protected void onActivityResult(int requestCode, int resultCode, Intent data) {
 super.onActivityResult(requestCode, resultCode, data);
-
-if (requestCode == VOICE) {
-    if (resultCode != RESULT_OK || data == null) return;
-    ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-    if (results == null || results.isEmpty() || results.get(0) == null) return;
-    String spoken = results.get(0).trim();
-    if (spoken.isEmpty()) return;
-    EditText field = voiceWorkshop ? task : question;
-    field.append((field.length() == 0 || Character.isWhitespace(field.getText().charAt(field.length()-1)) ? "" : " ") + spoken);
-    field.setSelection(field.length());
-    return;
-}
 
 if (requestCode == SAVE_APK) {
 choosingDestination = false;
@@ -462,7 +617,7 @@ status.setText("Не удалось сохранить доступ. Выбер�
 
 private void submit() {
 String uri = preferences().getString(MODEL_URI, null);
-if (busy || uri == null) return;
+if (busy || speech != null || uri == null) return;
 
 if (!workshop) {
 String prompt = question.getText().toString().trim();
@@ -731,6 +886,7 @@ void accept(T result);
 
 private <T> void runWork(TextView target, String progress, Work<T> work, Done<T> done) {
 if (busy) return;
+cancelVoice();
 busy = true;
 target.setText(progress);
 updateControls();
