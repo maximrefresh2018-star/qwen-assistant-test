@@ -50,6 +50,10 @@ public class MainActivity extends Activity {
 private static final int CAPTURE_REQUEST = 104;
 private android.widget.Switch captureSwitch;
 private TextView captureStatus;
+private View captureMarker;
+private boolean selfRunning;
+private boolean selfFollowUp;
+private int selfToken;
 private boolean capturePending, captureReset, captureAllowed;
 private final Runnable captureUi = new Runnable() {
     @Override public void run() {
@@ -60,6 +64,7 @@ private final Runnable captureUi = new Runnable() {
     }
 };
 private void stopWindowCapture() {
+    abortSelf("Захват экрана остановлен.");
     if (captureAllowed) stopService(new Intent(this, ScreenCapture.class));
     captureAllowed = false;
     if (captureSwitch != null) {
@@ -78,6 +83,8 @@ private android.media.projection.MediaProjectionManager projectionManager() {
 public static final class ScreenCapture extends android.app.Service {
     private static volatile int state;
     private static volatile long frames;
+    private static long markerFrame;
+    private static long frameTime;
     private android.media.projection.MediaProjection projection;
     private android.hardware.display.VirtualDisplay display;
     private android.media.ImageReader reader;
@@ -106,7 +113,11 @@ public static final class ScreenCapture extends android.app.Service {
             reader.setOnImageAvailableListener(r -> {
                 if (reader != r) return;
                 try (android.media.Image image = r.acquireLatestImage()) {
-                    if (image != null) frames++;
+                    if (image != null) {
+                        frames++;
+                        frameTime = android.os.SystemClock.elapsedRealtime();
+                        markerFrame = seesComposer(image) ? frames : 0;
+                    }
                 }
             }, handler);
             display = projection.createVirtualDisplay("QwenScreen", w, h, metrics.densityDpi,
@@ -116,7 +127,29 @@ public static final class ScreenCapture extends android.app.Service {
         } catch (RuntimeException e) { state = -1; stopSelf(); }
         return START_NOT_STICKY;
     }
+    // Match two adjacent color bands drawn only beside our own question field.
+    private static boolean seesComposer(android.media.Image image) {
+        android.media.Image.Plane plane = image.getPlanes()[0];
+        java.nio.ByteBuffer bytes = plane.getBuffer();
+        int stride = plane.getRowStride(), step = plane.getPixelStride();
+        if (step < 4) return false;
+        for (int y = 0; y < image.getHeight(); y += 2) {
+            int first = 0, second = 0;
+            for (int x = 0; x < image.getWidth(); x++) {
+                int p = y * stride + x * step;
+                if (p + 2 >= bytes.limit()) break;
+                int r = bytes.get(p) & 255, g = bytes.get(p+1) & 255, b = bytes.get(p+2) & 255;
+                if (r > 225 && g < 35 && b > 225) {
+                    first++; second = 0;
+                } else if (first >= 4 && r < 35 && g > 225 && b > 225) {
+                    if (++second >= 4) return true;
+                } else { first = 0; second = 0; }
+            }
+        }
+        return false;
+    }
     @Override public void onDestroy() {
+        markerFrame = 0;
         state = -1;
         if (display != null) display.release();
         if (reader != null) { reader.close(); reader = null; }
@@ -196,6 +229,7 @@ private void closeSettings() {
 }
 private void switchMode(boolean next) {
     if (busy || choosingDestination || workshop == next) return;
+    abortSelf("Режим изменён.");
     cancelVoice();
     workshop = next;
     expanded = false;
@@ -286,8 +320,7 @@ private void startVoice() {
                     finishVoice("Не удалось разобрать речь. Попробуй ещё раз.");
                     return;
                 }
-                String command = spoken.toLowerCase(java.util.Locale.ROOT).replaceAll("[.!?,]+$", "").trim();
-                if (command.equals("пообщайся сам с собой") || command.equals("задай себе вопрос") || command.equals("задай сам себе вопрос")) {
+                if (isSelfCommand(spoken)) {
                     finishVoice("");
                     selfChat();
                     return;
@@ -384,42 +417,126 @@ private boolean speechReady, speechVisible, readAnswers;
 private final android.os.Handler typingHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 private static final String READ_ANSWERS = "read_answers";
 
+private boolean isSelfCommand(String text) {
+    String normalized = text.toLowerCase(java.util.Locale.ROOT).replaceAll("[^а-яё]+", " ").trim();
+    return selfRunning && normalized.equals("остановись")
+        || normalized.matches(".*(?:пообщайся сам с собой|поговори сам с собой|(?:задай|напиши) (?:сам )?себе (?:сам )?(?:себе )?вопрос|напиши сам себе).*" );
+}
+
+private void abortSelf(String message) {
+    if (!selfRunning) return;
+    selfRunning = false;
+    selfToken++;
+    typingHandler.removeCallbacksAndMessages(null);
+    captureMarker.setVisibility(View.GONE);
+    updateControls();
+    if (!message.isEmpty()) showVoiceStatus(message);
+}
+
+private boolean screenAvailable() {
+    return captureAllowed && ScreenCapture.state > 0 && speechVisible
+        && hasWindowFocus() && !workshop && settingsPage.getVisibility() != View.VISIBLE;
+}
+
 private void selfChat() {
+    if (selfRunning) { abortSelf("Самодиалог остановлен."); return; }
+    if (busy || choosingDestination) { showVoiceStatus("Дождись завершения текущей операции."); return; }
+    if (workshop) switchMode(false);
+    if (!screenAvailable() || ScreenCapture.frames == 0) {
+        showVoiceStatus("Включи захват всего экрана и дождись первого кадра."); return;
+    }
+    if (VisibleTapService.active == null) { showVoiceStatus("Включи службу «Видимые касания Qwen» в настройках Android."); return; }
     String uri = preferences().getString(MODEL_URI, null);
     if (uri == null) { showVoiceStatus("Сначала выбери модель GGUF в настройках."); return; }
-    switchMode(false);
     if (question.length() != 0) { showVoiceStatus("Сначала отправь или очисти черновик."); return; }
-    generateSelfQuestion(uri, "Придумай один короткий интересный вопрос на русском. Напиши только вопрос.", true);
+    selfRunning = true;
+    int token = ++selfToken;
+    long before = ScreenCapture.frames;
+    captureMarker.setVisibility(View.VISIBLE);
+    status.setText("Ищу поле ввода в потоке экрана…");
+    updateControls();
+    awaitComposer(token, before, android.os.SystemClock.elapsedRealtime() + 3500,
+        () -> generateSelfQuestion(uri, "Придумай один короткий интересный вопрос на русском. Напиши только вопрос.", true));
+}
+
+private void awaitComposer(int token, long before, long deadline, Runnable next) {
+    if (!selfRunning || token != selfToken) return;
+    if (!screenAvailable()) { abortSelf("Наше окно или захват недоступны."); return; }
+    if (ScreenCapture.markerFrame > before) { next.run(); return; }
+    if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+        abortSelf("В потоке не видно поля ввода. Самодиалог остановлен."); return;
+    }
+    typingHandler.postDelayed(() -> awaitComposer(token, before, deadline, next), 80);
 }
 
 private void generateSelfQuestion(String uri, String prompt, boolean followUp) {
+    int token = selfToken;
     runWork(status, "Придумываю вопрос…", () -> infer(uri, prompt, false), draft -> {
+        if (!selfRunning || token != selfToken) return;
         String line = draft.replaceAll("\\s+", " ").trim();
-        if (line.isEmpty()) { status.setText("Модель не сформулировала вопрос."); return; }
-        if (!speechVisible || workshop || question.length() != 0) return;
-        int count = line.codePointCount(0, line.length());
-        String text = line.substring(0, line.offsetByCodePoints(0, Math.min(count, 240)));
+        if (line.isEmpty() || question.length() != 0 || !screenAvailable()) {
+            abortSelf("Не удалось начать ввод вопроса."); return;
+        }
+        updateControls(); // runWork had disabled the editor during inference.
+        String text = line.toLowerCase(java.util.Locale.ROOT).replaceAll("[^а-яё ]", " ").replaceAll(" +", " ").trim();
+        if (text.isEmpty() || text.length() > 140) { abortSelf("Нужен короткий вопрос на русском."); return; }
+        long before = ScreenCapture.frames;
         question.requestFocus();
         android.view.inputmethod.InputMethodManager keyboard = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (keyboard != null) keyboard.showSoftInput(question, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
         status.setText("Печатаю вопрос…");
-        typeSelfQuestion(uri, text, 0, followUp);
+        awaitComposer(token, before, android.os.SystemClock.elapsedRealtime() + 3500,
+            () -> typeSelfQuestion(uri, text, 0, followUp));
     });
 }
 
 private void typeSelfQuestion(String uri, String text, int pos, boolean followUp) {
-    if (!speechVisible || !hasWindowFocus() || !question.hasFocus() || settingsPage.getVisibility() == View.VISIBLE || workshop || busy || speech != null || !question.getText().toString().equals(text.substring(0, pos))) return;
-    if (pos < text.length()) {
-        int next = text.offsetByCodePoints(pos, 1);
-        android.view.inputmethod.InputConnection input = question.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
-        if (input == null || !input.commitText(text.substring(pos, next), 1)) return;
-        question.setSelection(question.length());
-        typingHandler.postDelayed(() -> typeSelfQuestion(uri, text, next, followUp), 35);
-        return;
+    if (!selfRunning) return;
+    if (!screenAvailable() || ScreenCapture.markerFrame == 0 || !question.hasFocus() || busy || speech != null
+            || !question.getText().toString().equals(text.substring(0, pos))) {
+        abortSelf("Самодиалог прерван: поле ввода изменилось или не видно в потоке."); return;
     }
-    sendQuestion(uri, text, followUp);
+    VisibleTapService service = VisibleTapService.active;
+    if (service == null) { abortSelf("Служба касаний отключена."); return; }
+    int token = selfToken;
+    boolean typing = pos < text.length();
+    android.graphics.Rect target = new android.graphics.Rect();
+    if (!typing) {
+        int[] xy = new int[2];
+        send.getLocationOnScreen(xy);
+        target.set(xy[0], xy[1], xy[0]+send.getWidth(), xy[1]+send.getHeight());
+    }
+    selfFollowUp = typing || followUp;
+    String key = typing ? text.substring(pos, pos+1) : null;
+    long deadline = android.os.SystemClock.elapsedRealtime()+2800;
+    doVisibleTap(service, token, uri, text, pos, followUp, key, target, deadline);
 }
 
+private boolean canTap(int token) {
+    return selfRunning && selfToken == token && screenAvailable() && question.hasFocus()
+        && !busy && ScreenCapture.markerFrame != 0
+        && android.os.SystemClock.elapsedRealtime()-ScreenCapture.frameTime < 1500;
+}
+
+private void doVisibleTap(VisibleTapService service, int token, String uri, String text, int pos,
+        boolean followUp, String key, android.graphics.Rect target, long deadline) {
+    if (selfToken != token || !selfRunning) return;
+    if (!canTap(token) || !question.getText().toString().equals(text.substring(0,pos))) {
+        abortSelf("Поле ввода или свежий кадр больше недоступны."); return;
+    }
+    if (!service.tap(key, target, () -> canTap(token), ok -> {
+        if (!selfRunning || selfToken != token) return;
+        if (!ok) abortSelf("Касание отменено.");
+        else if (key == null) typingHandler.postDelayed(() -> {
+            if (selfRunning && selfToken == token && !busy) abortSelf("Кнопка отправки не сработала.");
+        }, 650);
+        else typingHandler.postDelayed(() -> typeSelfQuestion(uri,text,pos+1,followUp), 240);
+    })) {
+        if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+            abortSelf(key == null ? "Кнопка отправки недоступна." : "Клавиатура не предоставила клавишу «" + (key.equals(" ") ? "пробел" : key) + "». Выбери русскую раскладку и отключи автокоррекцию.");
+        } else typingHandler.postDelayed(() -> doVisibleTap(service,token,uri,text,pos,followUp,key,target,deadline), 130);
+    }
+}
 
 @Override
 protected void onStart() {
@@ -634,7 +751,19 @@ composer.setGravity(android.view.Gravity.CENTER_VERTICAL);
 composer.setPadding(dp(8),0,dp(4),0);
 round(composer,PANEL);
 root.addView(composer);
+captureMarker = new View(this) {
+    private final android.graphics.Paint paint = new android.graphics.Paint();
+    @Override protected void onDraw(android.graphics.Canvas canvas) {
+        paint.setColor(0xffff00ff);
+        canvas.drawRect(0, 0, getWidth()/2f, getHeight(), paint);
+        paint.setColor(0xff00ffff);
+        canvas.drawRect(getWidth()/2f, 0, getWidth(), getHeight(), paint);
+    }
+};
+composer.addView(captureMarker, new LinearLayout.LayoutParams(dp(40), dp(12)));
+captureMarker.setVisibility(View.GONE);
 question = input(composer,1001,"Напиши вопрос");
+question.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
 task = input(composer,1002,"Что хочешь изменить?");
 mic = button(composer,"🎙",this::dictate);
 mic.setContentDescription("Голосовой ввод");
@@ -772,7 +901,7 @@ boolean idle = !busy && !choosingDestination;
 
 
 boolean dictating = speech != null;
-mic.setEnabled(idle && !voiceProcessing);
+mic.setEnabled(idle && !selfRunning && !voiceProcessing);
 mic.setAlpha(mic.isEnabled() ? 1f : .45f);
 mic.setText(dictating ? "■" : "🎙");
 mic.setContentDescription(dictating
@@ -816,6 +945,7 @@ if (requestCode == CAPTURE_REQUEST) {
     capturePending = false;
     if (resultCode != RESULT_OK || data == null || isFinishing()) { stopWindowCapture(); return; }
     ScreenCapture.frames = 0;
+    ScreenCapture.markerFrame = 0;
     ScreenCapture.state = 0;
     try {
         startForegroundService(new Intent(this, ScreenCapture.class).putExtra("consent", data));
@@ -876,6 +1006,19 @@ status.setText("Не удалось сохранить доступ. Выбер�
 private void submit() {
 String uri = preferences().getString(MODEL_URI, null);
 if (busy || speech != null || uri == null) return;
+if (selfRunning) {
+    if (workshop || !canTap(selfToken) || question.length() == 0) return;
+    boolean follow = selfFollowUp;
+    if (!follow) abortSelf("");
+    sendQuestion(uri, question.getText().toString(), follow);
+    return;
+}
+String command = (workshop ? task : question).getText().toString().trim();
+if (isSelfCommand(command)) {
+    (workshop ? task : question).setText("");
+    selfChat();
+    return;
+}
 
 if (!workshop) {
 String prompt = question.getText().toString().trim();
@@ -921,9 +1064,11 @@ runWork(status, "Qwen готовит ответ…",
 status.setText("");
 rememberQuestionMessage(false, result);
 speakAnswer(result);
-if (followUp && speechVisible && !workshop) {
+if (followUp && selfRunning && screenAvailable()) {
     String excerpt = result.substring(0, result.offsetByCodePoints(0, Math.min(600, result.codePointCount(0, result.length()))));
     generateSelfQuestion(uri, "Задай один короткий уточняющий вопрос по этому ответу. Напиши только вопрос. Ответ: " + excerpt, false);
+} else if (followUp) {
+    abortSelf("Захват или наше окно недоступны.");
 }
 });
 }
@@ -1161,7 +1306,7 @@ cancelVoice();
 busy = true;
 target.setText(progress);
 updateControls();
-scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+scroll.post(() -> scroll.smoothScrollTo(0, chat.getHeight()));
 new Thread(() -> {
 try {
 T result = work.run();
@@ -1170,7 +1315,7 @@ if (isDestroyed()) return;
 busy = false;
 done.accept(result);
 updateControls();
-scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+scroll.post(() -> scroll.smoothScrollTo(0, chat.getHeight()));
 });
 } catch (Exception | UnsatisfiedLinkError e) {
 String message = e.getMessage();
@@ -1182,6 +1327,7 @@ String readable = message != null && message.startsWith("QW: ")
 runOnUiThread(() -> {
 if (isDestroyed()) return;
 busy = false;
+abortSelf("Самодиалог остановлен: модель не завершила запрос.");
 target.setText(readable);
 updateControls();
 });
