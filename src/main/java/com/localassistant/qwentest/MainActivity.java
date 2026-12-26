@@ -171,7 +171,7 @@ public void onRequestPermissionsResult(int requestCode, String[] permissions, in
 }
 
 private void startVoice() {
-    if (speech != null) speech.stop();
+    if (tts != null) tts.stop();
     final EditText target = workshop ? task : question;
     try {
         final SpeechRecognizer active = SpeechRecognizer.createSpeechRecognizer(this);
@@ -278,19 +278,19 @@ private void cancelVoice() {
 @Override
 protected void onStop() {
     speechVisible = false;
-    if (speech != null) speech.stop();
+    if (tts != null) tts.stop();
     cancelVoice();
     super.onStop();
 }
 
 @Override
 protected void onDestroy() {
-    if (speech != null) { speech.shutdown(); speech = null; }
+    if (tts != null) { tts.shutdown(); tts = null; }
     releaseVoice();
     super.onDestroy();
 }
 
-private android.speech.tts.TextToSpeech speech;
+private android.speech.tts.TextToSpeech tts;
 private boolean speechReady, speechVisible;
 
 @Override
@@ -300,15 +300,15 @@ protected void onStart() {
 }
 
 private void initSpeech() {
-    speech = new android.speech.tts.TextToSpeech(this, status -> runOnUiThread(() -> {
-        if (speech == null || isDestroyed() || status != android.speech.tts.TextToSpeech.SUCCESS) return;
-        speechReady = speech.setLanguage(java.util.Locale.forLanguageTag("ru-RU")) >= 0;
+    tts = new android.speech.tts.TextToSpeech(this, status -> runOnUiThread(() -> {
+        if (tts == null || isDestroyed() || status != android.speech.tts.TextToSpeech.SUCCESS) return;
+        speechReady = tts.setLanguage(java.util.Locale.forLanguageTag("ru-RU")) >= 0;
     }));
 }
 
 private void speakAnswer(String text) {
     if (!speechVisible || workshop) return;
-    if (!speechReady || speech == null) {
+    if (!speechReady || tts == null) {
         android.widget.Toast.makeText(this, "Русская озвучка недоступна. Проверь синтез речи в настройках Android.", android.widget.Toast.LENGTH_SHORT).show();
         return;
     }
@@ -321,7 +321,7 @@ private void speakAnswer(String text) {
             else if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
         }
         int mode = start == 0 ? android.speech.tts.TextToSpeech.QUEUE_FLUSH : android.speech.tts.TextToSpeech.QUEUE_ADD;
-        if (speech.speak(text.substring(start, end), mode, null, "answer-" + start) == android.speech.tts.TextToSpeech.ERROR) break;
+        if (tts.speak(text.substring(start, end), mode, null, "answer-" + start) == android.speech.tts.TextToSpeech.ERROR) break;
         start = end;
     }
 }
