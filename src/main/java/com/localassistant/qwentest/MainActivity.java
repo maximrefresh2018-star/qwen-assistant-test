@@ -45,6 +45,86 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
+
+
+private static final int CAPTURE_REQUEST = 104;
+private android.widget.Switch captureSwitch;
+private TextView captureStatus;
+private boolean capturePending, captureReset, captureAllowed;
+private final Runnable captureUi = new Runnable() {
+    @Override public void run() {
+        if (!captureAllowed) return;
+        if (ScreenCapture.state < 0) { stopWindowCapture(); captureStatus.setVisibility(View.VISIBLE); captureStatus.setText("Захват завершён или недоступен"); return; }
+        captureStatus.setText("Захват экрана · кадров: " + ScreenCapture.frames);
+        captureStatus.postDelayed(this, 250);
+    }
+};
+private void stopWindowCapture() {
+    if (captureAllowed) stopService(new Intent(this, ScreenCapture.class));
+    captureAllowed = false;
+    if (captureSwitch != null) {
+        captureReset = true;
+        captureSwitch.setChecked(false);
+        captureReset = false;
+    }
+    if (captureStatus != null) {
+        captureStatus.removeCallbacks(captureUi);
+        captureStatus.setVisibility(View.GONE);
+    }
+}
+private android.media.projection.MediaProjectionManager projectionManager() {
+    return (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+}
+public static final class ScreenCapture extends android.app.Service {
+    private static volatile int state;
+    private static volatile long frames;
+    private android.media.projection.MediaProjection projection;
+    private android.hardware.display.VirtualDisplay display;
+    private android.media.ImageReader reader;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final android.media.projection.MediaProjection.Callback callback = new android.media.projection.MediaProjection.Callback() {
+        @Override public void onStop() { stopSelf(); }
+    };
+    @Override public android.os.IBinder onBind(Intent intent) { return null; }
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        try {
+            android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+            nm.createNotificationChannel(new android.app.NotificationChannel("screen_capture", "Захват экрана", android.app.NotificationManager.IMPORTANCE_LOW));
+            startForeground(41, new android.app.Notification.Builder(this, "screen_capture")
+                .setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("Идёт захват экрана").setOngoing(true).build());
+            if (intent == null || projection != null) { stopSelf(); return START_NOT_STICKY; }
+            Intent consent = intent.getParcelableExtra("consent");
+            android.media.projection.MediaProjectionManager manager = (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+            projection = manager.getMediaProjection(Activity.RESULT_OK, consent);
+            projection.registerCallback(callback, handler);
+            android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+            ((android.view.WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(metrics);
+            float scale = Math.min(1f, 960f / Math.max(metrics.widthPixels, metrics.heightPixels));
+            int w = Math.max(1, Math.round(metrics.widthPixels * scale));
+            int h = Math.max(1, Math.round(metrics.heightPixels * scale));
+            reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 2);
+            reader.setOnImageAvailableListener(r -> {
+                if (reader != r) return;
+                try (android.media.Image image = r.acquireLatestImage()) {
+                    if (image != null) frames++;
+                }
+            }, handler);
+            display = projection.createVirtualDisplay("QwenScreen", w, h, metrics.densityDpi,
+                android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
+            if (display == null) throw new IllegalStateException();
+            state = 1;
+        } catch (RuntimeException e) { state = -1; stopSelf(); }
+        return START_NOT_STICKY;
+    }
+    @Override public void onDestroy() {
+        state = -1;
+        if (display != null) display.release();
+        if (reader != null) { reader.close(); reader = null; }
+        if (projection != null) { projection.unregisterCallback(callback); projection.stop(); }
+        stopForeground(true);
+        super.onDestroy();
+    }
+}
 private static final int PICK_MODEL = 101;
 private static final int SAVE_APK = 102;
 private static final int RECORD_AUDIO_REQUEST = 103;
@@ -96,6 +176,7 @@ private void round(View v, int color) {
     bg.setColor(color); bg.setCornerRadius(dp(22)); v.setBackground(bg);
 }
 private void settings() {
+    stopWindowCapture();
     cancelVoice();
     settingsKey.setText(sessionKey);
     home.setVisibility(View.GONE);
@@ -205,6 +286,12 @@ private void startVoice() {
                     finishVoice("Не удалось разобрать речь. Попробуй ещё раз.");
                     return;
                 }
+                String command = spoken.toLowerCase(java.util.Locale.ROOT).replaceAll("[.!?,]+$", "").trim();
+                if (command.equals("пообщайся сам с собой") || command.equals("задай себе вопрос") || command.equals("задай сам себе вопрос")) {
+                    finishVoice("");
+                    selfChat();
+                    return;
+                }
                 int end = target.length();
                 if (end > 0 && !Character.isWhitespace(target.getText().charAt(end - 1))) {
                     target.append(" ");
@@ -277,7 +364,9 @@ private void cancelVoice() {
 
 @Override
 protected void onStop() {
+    if (!capturePending) stopWindowCapture();
     speechVisible = false;
+    typingHandler.removeCallbacksAndMessages(null);
     if (tts != null) tts.stop();
     cancelVoice();
     super.onStop();
@@ -291,7 +380,46 @@ protected void onDestroy() {
 }
 
 private android.speech.tts.TextToSpeech tts;
-private boolean speechReady, speechVisible;
+private boolean speechReady, speechVisible, readAnswers;
+private final android.os.Handler typingHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+private static final String READ_ANSWERS = "read_answers";
+
+private void selfChat() {
+    String uri = preferences().getString(MODEL_URI, null);
+    if (uri == null) { showVoiceStatus("Сначала выбери модель GGUF в настройках."); return; }
+    switchMode(false);
+    if (question.length() != 0) { showVoiceStatus("Сначала отправь или очисти черновик."); return; }
+    generateSelfQuestion(uri, "Придумай один короткий интересный вопрос на русском. Напиши только вопрос.", true);
+}
+
+private void generateSelfQuestion(String uri, String prompt, boolean followUp) {
+    runWork(status, "Придумываю вопрос…", () -> infer(uri, prompt, false), draft -> {
+        String line = draft.replaceAll("\\s+", " ").trim();
+        if (line.isEmpty()) { status.setText("Модель не сформулировала вопрос."); return; }
+        if (!speechVisible || workshop || question.length() != 0) return;
+        int count = line.codePointCount(0, line.length());
+        String text = line.substring(0, line.offsetByCodePoints(0, Math.min(count, 240)));
+        question.requestFocus();
+        android.view.inputmethod.InputMethodManager keyboard = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (keyboard != null) keyboard.showSoftInput(question, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        status.setText("Печатаю вопрос…");
+        typeSelfQuestion(uri, text, 0, followUp);
+    });
+}
+
+private void typeSelfQuestion(String uri, String text, int pos, boolean followUp) {
+    if (!speechVisible || !hasWindowFocus() || !question.hasFocus() || settingsPage.getVisibility() == View.VISIBLE || workshop || busy || speech != null || !question.getText().toString().equals(text.substring(0, pos))) return;
+    if (pos < text.length()) {
+        int next = text.offsetByCodePoints(pos, 1);
+        android.view.inputmethod.InputConnection input = question.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+        if (input == null || !input.commitText(text.substring(pos, next), 1)) return;
+        question.setSelection(question.length());
+        typingHandler.postDelayed(() -> typeSelfQuestion(uri, text, next, followUp), 35);
+        return;
+    }
+    sendQuestion(uri, text, followUp);
+}
+
 
 @Override
 protected void onStart() {
@@ -307,7 +435,7 @@ private void initSpeech() {
 }
 
 private void speakAnswer(String text) {
-    if (!speechVisible || workshop) return;
+    if (!readAnswers || !speechVisible || workshop) return;
     if (!speechReady || tts == null) {
         android.widget.Toast.makeText(this, "Русская озвучка недоступна. Проверь синтез речи в настройках Android.", android.widget.Toast.LENGTH_SHORT).show();
         return;
@@ -414,6 +542,7 @@ return getPreferences(MODE_PRIVATE);
 protected void onCreate(Bundle state) {
 setTheme(android.R.style.Theme_Material_NoActionBar);
 super.onCreate(state);
+readAnswers = preferences().getBoolean(READ_ANSWERS, true);
 initSpeech();
 
 workshop = true;
@@ -431,11 +560,42 @@ root.setPadding(dp(16),dp(8),dp(16),dp(10));
 LinearLayout header = new LinearLayout(this);
 header.setGravity(android.view.Gravity.CENTER_VERTICAL);
 root.addView(header);
+android.widget.Switch readSwitch = new android.widget.Switch(this);
+readSwitch.setText("Озвучка");
+readSwitch.setTextColor(0xffeef3ff);
+readSwitch.setChecked(readAnswers);
+readSwitch.setOnCheckedChangeListener((control, enabled) -> {
+    readAnswers = enabled;
+    preferences().edit().putBoolean(READ_ANSWERS, enabled).apply();
+    if (!enabled && tts != null) tts.stop();
+});
 title = label(header, "Мастерская", 22);
 title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
 Button gear = button(header,"⚙",this::settings);
 gear.setContentDescription("Настройки");
 gear.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
+root.addView(readSwitch);
+
+captureSwitch = new android.widget.Switch(this);
+captureSwitch.setText("Захват всего экрана");
+captureSwitch.setTextColor(0xffeef3ff);
+captureSwitch.setEnabled(Build.VERSION.SDK_INT >= 26);
+root.addView(captureSwitch);
+captureStatus = label(root, "", 12);
+captureStatus.setVisibility(View.GONE);
+captureSwitch.setOnCheckedChangeListener((control, enabled) -> {
+    if (captureReset) return;
+    if (!enabled) { stopWindowCapture(); return; }
+    if (capturePending) return;
+    capturePending = true;
+    try {
+        Intent request = Build.VERSION.SDK_INT >= 34
+            ? projectionManager().createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+            : projectionManager().createScreenCaptureIntent();
+        startActivityForResult(request, CAPTURE_REQUEST);
+    } catch (RuntimeException e) { capturePending = false; stopWindowCapture(); }
+});
+
 LinearLayout tabs = new LinearLayout(this);
 root.addView(tabs);
 questionsTab = button(tabs,"Вопросы",() -> switchMode(false));
@@ -652,6 +812,22 @@ startActivityForResult(intent, PICK_MODEL);
 @Override
 protected void onActivityResult(int requestCode, int resultCode, Intent data) {
 super.onActivityResult(requestCode, resultCode, data);
+if (requestCode == CAPTURE_REQUEST) {
+    capturePending = false;
+    if (resultCode != RESULT_OK || data == null || isFinishing()) { stopWindowCapture(); return; }
+    ScreenCapture.frames = 0;
+    ScreenCapture.state = 0;
+    try {
+        startForegroundService(new Intent(this, ScreenCapture.class).putExtra("consent", data));
+        captureAllowed = true;
+        captureReset = true;
+        captureSwitch.setChecked(true);
+        captureReset = false;
+        captureStatus.setVisibility(View.VISIBLE);
+        captureUi.run();
+    } catch (RuntimeException e) { stopWindowCapture(); }
+    return;
+}
 
 if (requestCode == SAVE_APK) {
 choosingDestination = false;
@@ -711,15 +887,7 @@ if (utf8Size(prompt) > MAX_INPUT_BYTES) {
 question.setError("Сократи вопрос: он превышает 4096 байт");
 return;
 }
-String contextualPrompt = followUpPrompt(prompt);
-rememberQuestionMessage(true, prompt);
-question.setText("");
-runWork(status, "Qwen готовит ответ…",
-() -> infer(uri, contextualPrompt, false), result -> {
-status.setText("");
-rememberQuestionMessage(false, result);
-speakAnswer(result);
-});
+sendQuestion(uri, prompt, false);
 return;
 }
 
@@ -741,6 +909,22 @@ status.setText("Предложение правки" + (result.original.contains
     ? " · Подсказка в поле" : " · " + result.path.substring(result.path.lastIndexOf('/') + 1))
     + "\nПроверь изменения перед сборкой.");
 answer.setText(result.preview());
+});
+}
+
+private void sendQuestion(String uri, String prompt, boolean followUp) {
+String contextualPrompt = followUpPrompt(prompt);
+rememberQuestionMessage(true, prompt);
+question.setText("");
+runWork(status, "Qwen готовит ответ…",
+() -> infer(uri, contextualPrompt, false), result -> {
+status.setText("");
+rememberQuestionMessage(false, result);
+speakAnswer(result);
+if (followUp && speechVisible && !workshop) {
+    String excerpt = result.substring(0, result.offsetByCodePoints(0, Math.min(600, result.codePointCount(0, result.length()))));
+    generateSelfQuestion(uri, "Задай один короткий уточняющий вопрос по этому ответу. Напиши только вопрос. Ответ: " + excerpt, false);
+}
 });
 }
 
