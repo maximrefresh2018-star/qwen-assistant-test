@@ -8,10 +8,10 @@ set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -O2")
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O2")
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_COMMON ON CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS ON CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
@@ -20,11 +20,13 @@ set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_CPU_ARM_ARCH "armv8-a" CACHE STRING "" FORCE)
 
 include(FetchContent)
-FetchContent_Declare(llama_cpp
-URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/b6000
-URL_HASH SHA256=9be103102d597a9820a525158f91d349ba84e19e12a9177bd591b67c82d2fc0f
+FetchContent_Declare(
+    llama_cpp
+    URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/b6000
+    URL_HASH SHA256=9be103102d597a9820a525158f91d349ba84e19e12a9177bd591b67c82d2fc0f
+    EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(llama_cpp)
 
 add_library(qwen_offline SHARED qwen_jni.cpp)
-target_link_libraries(qwen_offline PRIVATE llama)
+target_link_libraries(qwen_offline PRIVATE llama mtmd)
