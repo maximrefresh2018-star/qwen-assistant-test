@@ -440,10 +440,8 @@ if (found != null || text.indexOf(anchor, at + 1) >= 0) {
 throw problem("Найдено несколько совпадений. Укажи файл "
 + "и более точный фрагмент в кавычках.");
 }
-int start = text.lastIndexOf('
-', at - 1) + 1;
-int end = text.indexOf('
-', at + anchor.length());
+int start = text.lastIndexOf('\n', at - 1) + 1;
+int end = text.indexOf('\n', at + anchor.length());
 if (end < 0) end = text.length();
 if (end > start && text.charAt(end - 1) == '\r') end--;
 found = new SourceMatch(path, text, start, end);
@@ -456,12 +454,10 @@ String before = found.text.substring(found.start, found.end);
 int contextStart = found.start;
 int contextEnd = found.end;
 for (int i = 0; i < 3 && contextStart > 0; i++) {
-contextStart = found.text.lastIndexOf('
-', contextStart - 2) + 1;
+contextStart = found.text.lastIndexOf('\n', contextStart - 2) + 1;
 }
 for (int i = 0; i < 3 && contextEnd < found.text.length(); i++) {
-int next = found.text.indexOf('
-', contextEnd + 1);
+int next = found.text.indexOf('\n', contextEnd + 1);
 contextEnd = next < 0 ? found.text.length() : next;
 }
 String instructions = "Edit only TARGET to satisfy TASK. Other code is context, "
