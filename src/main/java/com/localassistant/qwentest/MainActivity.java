@@ -53,8 +53,8 @@ private static final Pattern RUN_ID = Pattern.compile("[1-9][0-9]{0,19}");
 private static final Pattern QUOTED =
 Pattern.compile("\"([^\"\r\n]+)\"|«([^»\r\n]+)»|`([^`\r\n]+)`");
 private static final Pattern EDITABLE = Pattern.compile(
-"(?:app/)?src/main/(?:AndroidManifest\.xml|"
-+ "(?:java|kotlin)/.+\.(?:java|kt)|res/.+\.xml)");
+"(?:app/)?src/main/(?:AndroidManifest\\.xml|"
++ "(?:java|kotlin)/.+\\.(?:java|kt)|res/.+\\.xml)");
 
 private TextView title, status, answer, buildStatus;
 private EditText question, task, buildKey;
