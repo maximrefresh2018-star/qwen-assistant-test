@@ -786,12 +786,19 @@ round(back, WS_CARD);
 LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(dp(48),dp(48));
 backParams.rightMargin = dp(12);
 back.setLayoutParams(backParams);
-TextView workshopTitle = label(workshopHeader, "Мастерская", 22);
+liveTitle = label(workshopHeader, "Мастерская", 22);
+TextView workshopTitle = liveTitle;
 workshopTitle.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
 Button workshopGear = button(workshopHeader, "⚙", this::settings);
 workshopGear.setContentDescription("Настройки");
 round(workshopGear, WS_CARD);
 workshopGear.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
+
+livePreview = new LinearLayout(this);
+livePreview.setOrientation(LinearLayout.VERTICAL);
+workshopPage.addView(livePreview);
+button(workshopPage, "Откатить экран", this::undoLiveScreen);
+renderLiveScreen();
 
 workshopProgressCard = new LinearLayout(this);
 workshopProgressCard.setOrientation(LinearLayout.VERTICAL);
@@ -833,7 +840,7 @@ copy = button(chat,"Скопировать код",() -> {
     ClipboardManager clipboard = getSystemService(ClipboardManager.class);
     if (proposal != null && clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("Код Qwen",proposal.replacement));
 });
-apply = button(workshopPage,"Подготовить правки",this::workshopAction);
+apply = button(workshopPage,"Обновить экран",this::workshopAction);
 apply.setMinimumHeight(dp(52));
 apply.setTextSize(16);
 apply.setTextColor(WS_BG);
@@ -1036,9 +1043,9 @@ details.setVisibility(has ? View.VISIBLE : View.GONE);
 details.setText(expanded ? "Скрыть изменения" : "Показать изменения");
 answer.setVisibility(answer.length() > 0 && (!workshop || has && expanded) ? View.VISIBLE : View.GONE);
 copy.setVisibility(has && expanded ? View.VISIBLE : View.GONE);
-buildStatus.setVisibility(workshop && buildStatus.length() > 0 ? View.VISIBLE : View.GONE);
-buildCheck.setVisibility(workshop && !buildId.isEmpty() && !buildReady ? View.VISIBLE : View.GONE);
-buildSave.setVisibility(workshop && buildReady ? View.VISIBLE : View.GONE);
+buildStatus.setVisibility(View.GONE);
+buildCheck.setVisibility(View.GONE);
+buildSave.setVisibility(View.GONE);
 send.setAlpha(send.isEnabled() ? 1f : .45f);
 copy.setEnabled(idle);
 updateWorkshopAction();
@@ -1153,28 +1160,7 @@ sendQuestion(uri, prompt, false);
 return;
 }
 
-String request = task.getText().toString().trim();
-if (request.isEmpty()) {
-task.setError("Опиши, что изменить");
-return;
-}
-String key = getBuildKey();
-if (key == null) return;
-showRequest(request);
-expanded = false;
-proposal = null;
-answer.setText("");
-boolean precise = request.startsWith("Точно:");
-runWork(status, precise ? "Ищу исходник в GitHub…" : "Получаю список файлов из GitHub…",
-    () -> precise ? proposeEdit(uri, key, request) : proposeTask(uri, key, request), result -> {
-proposal = result;
-expanded = !precise;
-status.setText("Правки готовы" + (result.changes != null ? " · файлов: " + result.changes.length()
-    : result.original.contains("setHint(")
-    ? " · Подсказка в поле" : " · " + result.path.substring(result.path.lastIndexOf('/') + 1))
-    + "\nПроверь изменения перед сборкой.");
-answer.setText(result.preview());
-}, !precise);
+editLiveScreen(uri);
 }
 
 private void sendQuestion(String uri, String prompt, boolean followUp) {
@@ -1871,24 +1857,68 @@ private boolean hasCurrentWorkshopDraft() {
     return proposal != null && proposal.task.equals(task.getText().toString().trim());
 }
 
+private TextView liveTitle;
+private LinearLayout livePreview;
+private static final String LIVE = "live_screen_v1", UNDO = "live_screen_undo_v1";
+private static final String DEFAULT_SCREEN = "{\"title\":\"Мастерская\",\"subtitle\":\"\",\"accent\":\"#90CAF9\"}";
+
+private JSONObject validateLiveScreen(String raw) throws Exception {
+    if (raw.length() > 2048) throw new IOException("QW: Слишком длинное описание экрана.");
+    JSONObject j = new JSONObject(raw);
+    if (j.length() != 3 || !(j.opt("title") instanceof String)
+        || !(j.opt("subtitle") instanceof String) || !(j.opt("accent") instanceof String)
+        || j.getString("title").trim().isEmpty() || j.getString("title").length() > 48
+        || j.getString("subtitle").length() > 160 || !j.getString("accent").matches("#[0-9a-fA-F]{6}"))
+        throw new IOException("QW: Модель вернула неподходящее описание. Экран не изменён.");
+    return j;
+}
+
+private void renderLiveScreen() {
+    try {
+        JSONObject screen = validateLiveScreen(preferences().getString(LIVE, DEFAULT_SCREEN));
+        liveTitle.setText(screen.getString("title"));
+        liveTitle.setTextColor(android.graphics.Color.parseColor(screen.getString("accent")));
+        livePreview.removeAllViews();
+        if (!screen.getString("subtitle").isEmpty()) label(livePreview, screen.getString("subtitle"), 15);
+    } catch (Exception ignored) {}
+}
+
+private void undoLiveScreen() {
+    if (busy || !preferences().contains(UNDO)) return;
+    preferences().edit().putString(LIVE, preferences().getString(UNDO, DEFAULT_SCREEN)).remove(UNDO).apply();
+    renderLiveScreen();
+    status.setText("Предыдущий экран восстановлен.");
+}
+
+private void editLiveScreen(String uri) {
+    String request = task.getText().toString().trim();
+    if (request.isEmpty() || request.length() > 1000) {
+        task.setError("Введи задачу до 1000 символов");
+        return;
+    }
+    String current = preferences().getString(LIVE, DEFAULT_SCREEN);
+    String prompt = "Измени локальный экран согласно запросу. Верни только JSON из трёх строковых полей: title (1–48 символов), subtitle (до 160), accent (цвет #RRGGBB). Неизменённые поля сохрани.\nТекущий экран: " + current + "\nЗапрос: " + request;
+    runWork(status, "Обновляю экран…", () -> {
+        try {
+            return validateLiveScreen(workshopUnwrap(infer(uri, prompt, true)).trim()).toString();
+        } catch (Exception e) {
+            throw new IOException("QW: Не удалось получить корректное описание от локальной модели. Экран не изменён.", e);
+        }
+    }, result -> {
+        preferences().edit().putString(UNDO, current).putString(LIVE, result).apply();
+        renderLiveScreen();
+        status.setText("Экран обновлён.");
+    });
+}
+
 private void updateWorkshopAction() {
-    apply.setText(workshopProgressState != null ? "Готовлю правки…" :
-        hasCurrentWorkshopDraft() ? "Подтвердить и собрать APK" : "Подготовить правки");
-    apply.setEnabled(!busy && !choosingDestination && speech == null);
+    apply.setText(busy ? "Обновляю экран…" : "Обновить экран");
+    apply.setEnabled(!busy && speech == null);
     apply.setAlpha(apply.isEnabled() ? 1f : .45f);
 }
 
 private void workshopAction() {
-    if (!workshop || busy || choosingDestination || speech != null) return;
-    if (hasCurrentWorkshopDraft()) {
-        confirmApply();
-        return;
-    }
-    if (task.getText().toString().trim().isEmpty()) {
-        task.requestFocus();
-        task.setError("Опиши, что изменить");
-        return;
-    }
+    if (!workshop || busy || speech != null) return;
     if (!preferences().contains(MODEL_URI)) {
         status.setText("Сначала выбери модель GGUF в настройках.");
         settings();
