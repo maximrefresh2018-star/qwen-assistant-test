@@ -951,6 +951,7 @@ settingsPage.setVisibility(View.GONE);
 shell.addView(settingsPage,new android.widget.FrameLayout.LayoutParams(-1,-1));
 setContentView(shell);
 renderMode();
+initUi();
 }
 
 @Override
@@ -1859,55 +1860,129 @@ private boolean hasCurrentWorkshopDraft() {
 
 private TextView liveTitle;
 private LinearLayout livePreview;
-private static final String LIVE = "live_screen_v1", UNDO = "live_screen_undo_v1";
-private static final String DEFAULT_SCREEN = "{\"title\":\"Мастерская\",\"subtitle\":\"\",\"accent\":\"#90CAF9\"}";
-
-private JSONObject validateLiveScreen(String raw) throws Exception {
-    if (raw.length() > 2048) throw new IOException("QW: Слишком длинное описание экрана.");
-    JSONObject j = new JSONObject(raw);
-    if (j.length() != 3 || !(j.opt("title") instanceof String)
-        || !(j.opt("subtitle") instanceof String) || !(j.opt("accent") instanceof String)
-        || j.getString("title").trim().isEmpty() || j.getString("title").length() > 48
-        || j.getString("subtitle").length() > 160 || !j.getString("accent").matches("#[0-9a-fA-F]{6}"))
-        throw new IOException("QW: Модель вернула неподходящее описание. Экран не изменён.");
-    return j;
-}
-
-private void renderLiveScreen() {
-    try {
-        JSONObject screen = validateLiveScreen(preferences().getString(LIVE, DEFAULT_SCREEN));
-        liveTitle.setText(screen.getString("title"));
-        liveTitle.setTextColor(android.graphics.Color.parseColor(screen.getString("accent")));
-        livePreview.removeAllViews();
-        if (!screen.getString("subtitle").isEmpty()) label(livePreview, screen.getString("subtitle"), 15);
-    } catch (Exception ignored) {}
-}
-
-private void undoLiveScreen() {
-    if (busy || !preferences().contains(UNDO)) return;
-    preferences().edit().putString(LIVE, preferences().getString(UNDO, DEFAULT_SCREEN)).remove(UNDO).apply();
-    renderLiveScreen();
-    status.setText("Предыдущий экран восстановлен.");
-}
-
-private void editLiveScreen(String uri) {
-    String request = task.getText().toString().trim();
-    if (request.isEmpty() || request.length() > 1000) {
-        task.setError("Введи задачу до 1000 символов");
-        return;
+private static final String LIVE = "live_ui_v2";
+private final ArrayList<Runnable> uiUndo = new ArrayList<>();
+private final java.util.LinkedHashMap<String,View> uiNodes = new java.util.LinkedHashMap<>();
+private void indexUi(View v, String id) {
+    uiNodes.put(id,v);
+    if(v instanceof android.view.ViewGroup) {
+        android.view.ViewGroup g=(android.view.ViewGroup)v;
+        for(int i=0;i<g.getChildCount();i++) indexUi(g.getChildAt(i),id+"."+i);
     }
-    String current = preferences().getString(LIVE, DEFAULT_SCREEN);
-    String prompt = "Измени локальный экран согласно запросу. Верни только JSON из трёх строковых полей: title (1–48 символов), subtitle (до 160), accent (цвет #RRGGBB). Неизменённые поля сохрани.\nТекущий экран: " + current + "\nЗапрос: " + request;
-    runWork(status, "Обновляю экран…", () -> {
-        try {
-            return validateLiveScreen(workshopUnwrap(infer(uri, prompt, true)).trim()).toString();
-        } catch (Exception e) {
-            throw new IOException("QW: Не удалось получить корректное описание от локальной модели. Экран не изменён.", e);
+}
+private void rollbackUi(int n) {
+    while(uiUndo.size()>n) uiUndo.remove(uiUndo.size()-1).run();
+}
+private void uiStyle(View v, JSONObject o) throws Exception {
+    if(o.has("bg")) {
+        int c=android.graphics.Color.parseColor(o.getString("bg"));
+        android.graphics.drawable.Drawable old=v.getBackground();
+        uiUndo.add(()->v.setBackground(old)); v.setBackgroundColor(c);
+    }
+    if(o.has("fg") && v instanceof TextView) {
+        TextView t=(TextView)v; android.content.res.ColorStateList old=t.getTextColors();
+        int c=android.graphics.Color.parseColor(o.getString("fg"));
+        uiUndo.add(()->t.setTextColor(old)); t.setTextColor(c);
+    }
+    if(o.has("size") && v instanceof TextView) {
+        TextView t=(TextView)v; float old=t.getTextSize(); int size=o.getInt("size");
+        uiUndo.add(()->t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,old)); t.setTextSize(size);
+    }
+    if(o.has("pad")) {
+        int l=v.getPaddingLeft(),t=v.getPaddingTop(),r=v.getPaddingRight(),b=v.getPaddingBottom(), n=dp(o.getInt("pad"));
+        uiUndo.add(()->v.setPadding(l,t,r,b)); v.setPadding(n,n,n,n);
+    }
+}
+private void applyUi(JSONArray ops) throws Exception {
+    int checkpoint=uiUndo.size();
+    try {
+        for(int i=0;i<ops.length();i++) {
+            JSONObject o=ops.getJSONObject(i); String op=o.getString("op");
+            if(op.equals("theme")) {
+                for(View v:uiNodes.values()) {
+                    boolean control=v instanceof android.widget.Button || v instanceof EditText;
+                    JSONObject style=new JSONObject();
+                    if(o.has("fg") && v instanceof TextView) style.put("fg",o.getString("fg"));
+                    String key=control ? "control" : (v==home || v==workshopPage || v==settingsPage) ? "bg" : v instanceof LinearLayout && v.getBackground()!=null ? "card" : "";
+                    if(!key.isEmpty() && o.has(key)) style.put("bg",o.getString(key));
+                    uiStyle(v,style);
+                }
+                continue;
+            }
+            String id=o.getString("id"); View v=uiNodes.get(id);
+            if(v==null) throw new IOException("Не найден блок: "+id);
+            if(op.equals("style")) uiStyle(v,o);
+            else if(op.equals("text") && v instanceof TextView && !(v instanceof EditText)) {
+                TextView t=(TextView)v; CharSequence old=t.getText(); String value=o.getString("text");
+                uiUndo.add(()->t.setText(old)); t.setText(value);
+            } else if(op.equals("show") && v!=home && v!=workshopPage && v!=settingsPage) {
+                int old=v.getVisibility(); boolean show=o.getBoolean("value");
+                uiUndo.add(()->v.setVisibility(old)); v.setVisibility(show?View.VISIBLE:View.GONE);
+            } else if(op.equals("move") && v.getParent() instanceof LinearLayout) {
+                LinearLayout g=(LinearLayout)v.getParent(); int old=g.indexOfChild(v);
+                int pos=Math.max(0,Math.min(g.getChildCount()-1,o.getInt("index")));
+                android.view.ViewGroup.LayoutParams lp=v.getLayoutParams();
+                uiUndo.add(()->{g.removeView(v);g.addView(v,old,lp);});
+                g.removeView(v);g.addView(v,pos,lp);
+            } else if(op.equals("add") && v instanceof LinearLayout) {
+                LinearLayout g=(LinearLayout)v; String name=o.getString("name");
+                if(uiNodes.containsKey(name)) throw new IOException("Повторный ID: "+name);
+                TextView t=new TextView(this); t.setText(o.getString("text")); t.setTextColor(0xffeeeeee); t.setTextSize(16);
+                int pos=Math.max(0,Math.min(g.getChildCount(),o.optInt("index",g.getChildCount())));
+                g.addView(t,pos); uiNodes.put(name,t);
+                uiUndo.add(()->{g.removeView(t);uiNodes.remove(name);}); uiStyle(t,o);
+            } else throw new IOException("Операция не поддерживается для блока: "+op+" "+id);
         }
-    }, result -> {
-        preferences().edit().putString(UNDO, current).putString(LIVE, result).apply();
-        renderLiveScreen();
-        status.setText("Экран обновлён.");
+    } catch(Exception e) {rollbackUi(checkpoint);throw e;}
+}
+private final ArrayList<Integer> uiCheckpoints = new ArrayList<>();
+private final ArrayList<JSONArray> uiHistory = new ArrayList<>();
+private void saveUi() {
+    JSONArray history=new JSONArray(); for(JSONArray ops:uiHistory) history.put(ops);
+    preferences().edit().putString(LIVE,history.toString()).apply();
+}
+private void renderLiveScreen() { }
+private void initUi() {
+    indexUi(home,"c"); indexUi(workshopPage,"w"); indexUi(settingsPage,"s");
+    try {
+        JSONArray h=new JSONArray(preferences().getString(LIVE,"[]"));
+        for(int i=0;i<h.length();i++) {
+            JSONArray ops=h.getJSONArray(i); int n=uiUndo.size(); applyUi(ops);
+            uiCheckpoints.add(n);uiHistory.add(ops);
+        }
+    } catch(Exception e) { status.setText("Не удалось восстановить все правки оформления."); }
+}
+private void undoLiveScreen() {
+    if(busy || uiHistory.isEmpty()) return;
+    int i=uiHistory.size()-1; rollbackUi(uiCheckpoints.remove(i)); uiHistory.remove(i); saveUi();
+    status.setText("Последние правки отменены.");
+}
+private void editLiveScreen(String uri) {
+    String request=task.getText().toString().trim();
+    if(request.isEmpty()) {task.setError("Введи задачу");return;}
+    StringBuilder map=new StringBuilder();
+    for(java.util.Map.Entry<String,View> entry:uiNodes.entrySet()) {
+        View v=entry.getValue(); String text="";
+        if(v instanceof EditText) text=String.valueOf(((EditText)v).getHint());
+        else if(v instanceof TextView) text=((TextView)v).getText().toString();
+        text=text.replace('\n',' '); if(text.length()>24) text=text.substring(0,24);
+        String line=entry.getKey()+" "+v.getClass().getSimpleName()+" "+text+"\n";
+        if(utf8Size(map.toString()+line)>2350) continue;
+        map.append(line);
+    }
+    String prompt="Верни только JSON {\"ops\":[],\"missing\":\"\"}. В missing перечисли невыполненные части. "
+      +"Операции: theme с bg,fg,card,control (#RRGGBB), для всех страниц; style с id,bg,fg,size (sp),pad (dp); "
+      +"text с id,text; show с id,value (boolean); move с id,index (внутри родителя); add с id контейнера LinearLayout,name (новый ID),text,index. "
+      +"Указывай только нужные поля. c=чат,w=мастерская,s=настройки. Не заменяй действие надписью о действии. "
+      +"Список блоков:\n"+map+"\nЗадача: "+request;
+    runWork(status,"Обновляю интерфейс…",()->workshopUnwrap(infer(uri,prompt,true)).trim(),result->{
+        try {
+            JSONObject parsed=new JSONObject(result); JSONArray ops=parsed.getJSONArray("ops");
+            String missing=parsed.optString("missing", "");
+            if(ops.length()==0) { status.setText("Нет применимых правок. "+missing);return; }
+            int n=uiUndo.size(); applyUi(ops); uiCheckpoints.add(n);uiHistory.add(ops);saveUi();
+            status.setText("Применено операций: "+ops.length()+(missing.isEmpty()?"":". Не выполнено: "+missing));
+        } catch(Exception e) {status.setText("Правки не применены: "+e.getMessage());}
     });
 }
 
