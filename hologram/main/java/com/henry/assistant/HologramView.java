@@ -150,6 +150,24 @@ public final class HologramView extends GLSurfaceView {
         "float envelope=smoothstep(0.0,0.07,vUV.x)*smoothstep(0.0,0.07,1.0-vUV.x);"+
         "float intensity=(face*(0.32+ink)+rim*(0.19+0.48*lanes))*envelope;"+
         "gl_FragColor=vec4(vColor,vAlpha*intensity);}";
+    // A packet follows an actual three-dimensional neural connection.
+    // The short tail consists of successively delayed, fainter photons.
+    private static final String SIGNAL_VERTEX=COMMON+
+        "attribute vec3 aPos,aEnd;attribute vec4 aData;attribute vec2 aCorner;"+
+        "varying mediump vec3 vColor;varying mediump float vAlpha;varying mediump vec2 vUV;"+
+        "void main(){float seed=aData.z;float trail=aData.w;"+
+        "float progress=fract(uTime*(0.19+0.07*fract(seed*.267)+uDrive*.12)+seed*.173-trail*.028);"+
+        "vec3 from=orient(aPos,1.0,seed),to=orient(aEnd,1.0,seed);"+
+        "vec3 p=mix(from,to,progress);p+=normalize(p+vec3(.001))*sin(progress*3.14159)*.022;"+
+        "vec2 xy=screen(p);float size=(trail<.5?17.0:8.5)*uPointScale*(1.0+.28*uDrive);"+
+        "xy+=aCorner*size*uPixel*.5;gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
+        "float envelope=smoothstep(0.0,.085,progress)*smoothstep(0.0,.085,1.0-progress);"+
+        "vAlpha=brightness(p,aData.x,seed,1.0)*envelope*exp(-trail*.72);vUV=aCorner;"+
+        "vColor=mix(vec3(1.0,.57,.12),vec3(1.0,.92,.58),1.0/(1.0+trail));}";
+    private static final String SIGNAL_FRAGMENT=
+        "precision mediump float;varying vec3 vColor;varying float vAlpha;varying vec2 vUV;"+
+        "void main(){float d=length(vUV);float halo=exp(-d*d*3.8)*.45;float core=exp(-d*d*19.0)*1.25;"+
+        "float pin=exp(-d*d*90.0)*.6;gl_FragColor=vec4(vColor,vAlpha*(halo+core+pin)*(1.0-smoothstep(.78,1.0,d)));}";
     private static final String COMPOSITE_VERTEX=
         "attribute vec2 aCorner;uniform vec2 uFit,uUVScale;varying highp vec2 vUV;"+
         "void main(){gl_Position=vec4(aCorner*uFit,0.0,1.0);vUV=0.5+0.5*aCorner*uUVScale;}";
@@ -161,6 +179,7 @@ public final class HologramView extends GLSurfaceView {
         final ArrayList<Float> ribbons=new ArrayList<>(600000);
         final ArrayList<Float> points=new ArrayList<>(50000);
         final ArrayList<Float> tubes=new ArrayList<>(300000);
+        final ArrayList<Float> signals=new ArrayList<>(12000);
         final Random rng=new Random(703214);
         static final float PI=(float)Math.PI,TAU=PI*2;
         float random(){return rng.nextFloat();}
@@ -320,6 +339,34 @@ public final class HologramView extends GLSurfaceView {
                 cursor+=unit;
             }
         }
+        void signalVertex(float[] from,float[] to,float strength,float seed,int trail,float x,float y){
+            for(float q:from)signals.add(q);for(float q:to)signals.add(q);
+            signals.add(strength);signals.add(1f);signals.add(seed);signals.add((float)trail);signals.add(x);signals.add(y);
+        }
+        void signal(float[] from,float[] to,float strength,float seed){
+            // Short conductive path, never a long line crossing the whole orb.
+            segment(from,to,.15f,1,seed,1.9f);
+            for(int j=0;j<4;j++){
+                signalVertex(from,to,strength,seed,j,-1,-1);signalVertex(from,to,strength,seed,j,1,-1);signalVertex(from,to,strength,seed,j,1,1);
+                signalVertex(from,to,strength,seed,j,-1,-1);signalVertex(from,to,strength,seed,j,1,1);signalVertex(from,to,strength,seed,j,-1,1);
+            }
+        }
+        void neuralNetwork(){
+            // A sparse set of local graph clusters, concentrated in the
+            // approved inner volume. Packets travel along the real connections.
+            Random nr=new Random(987123);
+            for(int g=0;g<12;g++){
+                float lon=nr.nextFloat()*TAU,lat=(float)Math.asin(nr.nextFloat()*1.8-0.9),r=.28f+nr.nextFloat()*.37f;
+                float[] a=shell(lon,lat,r);float seed=nr.nextFloat()*30;
+                point(a,.73f,1,seed,13f);
+                for(int j=0;j<3;j++){
+                    float delta=.17f+nr.nextFloat()*.35f;
+                    float[] b=shell(lon+(j%2==0?1:-1)*delta,Math.max(-1.35f,Math.min(1.35f,lat+(nr.nextFloat()-.5f)*.48f)),r+(nr.nextFloat()-.5f)*.12f);
+                    point(b,.55f+nr.nextFloat()*.23f,1,seed+j,8f+nr.nextFloat()*4);
+                    signal(j%2==0?a:b,j%2==0?b:a,.88f,seed+j*3.7f);
+                }
+            }
+        }
         Geometry(){
             // The exterior is a broken gyroscope made of curved luminous
             // channels, with fine circuit detail between its large sectors.
@@ -377,6 +424,7 @@ public final class HologramView extends GLSurfaceView {
                 float lon=range(0,TAU),lat=range(-1.35f,1.35f);
                 point(shell(lon,lat,range(.88f,1.04f)),range(.18f,.62f),0,range(0,30),range(2.2f,7.8f));
             }
+            neuralNetwork();
         }
         static FloatBuffer buffer(ArrayList<Float> a){
             FloatBuffer out=ByteBuffer.allocateDirect(a.size()*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -387,7 +435,7 @@ public final class HologramView extends GLSurfaceView {
 
     private final class SphereRenderer implements Renderer {
         static final int FRAME_W=2160,FRAME_H=3840;
-        int ribbonProgram,pointProgram,tubeProgram,ribbonVbo,pointVbo,tubeVbo,ribbonCount,pointCount,tubeCount,w,h;
+        int ribbonProgram,pointProgram,tubeProgram,signalProgram,ribbonVbo,pointVbo,tubeVbo,signalVbo,ribbonCount,pointCount,tubeCount,signalCount,w,h;
         int frameBuffer,frameTexture,compositeProgram,compositeVbo;
         boolean fourK;
         int drawW,drawH;
@@ -402,13 +450,16 @@ public final class HologramView extends GLSurfaceView {
             ribbonProgram=program(RIBBON_VERTEX,RIBBON_FRAGMENT);
             pointProgram=program(POINT_VERTEX,POINT_FRAGMENT);
             tubeProgram=program(TUBE_VERTEX,TUBE_FRAGMENT);
+            signalProgram=program(SIGNAL_VERTEX,SIGNAL_FRAGMENT);
             Geometry g=new Geometry();
-            ribbonCount=g.ribbons.size()/12;pointCount=g.points.size()/9;tubeCount=g.tubes.size()/12;
-            int[] buffers=new int[3];GLES20.glGenBuffers(3,buffers,0);
-            ribbonVbo=buffers[0];pointVbo=buffers[1];tubeVbo=buffers[2];
+            ribbonCount=g.ribbons.size()/12;pointCount=g.points.size()/9;tubeCount=g.tubes.size()/12;signalCount=g.signals.size()/12;
+            int[] buffers=new int[4];GLES20.glGenBuffers(4,buffers,0);
+            ribbonVbo=buffers[0];pointVbo=buffers[1];tubeVbo=buffers[2];signalVbo=buffers[3];
             upload(ribbonVbo,Geometry.buffer(g.ribbons));
             upload(pointVbo,Geometry.buffer(g.points));
             upload(tubeVbo,Geometry.buffer(g.tubes));
+            upload(signalVbo,Geometry.buffer(g.signals));
+            android.util.Log.i("HenryRender","HENRY_NEURAL_PACKETS="+(signalCount/24));
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
             setup4K();
             prev=reportStart=SystemClock.uptimeMillis();frames=0;
@@ -433,6 +484,7 @@ public final class HologramView extends GLSurfaceView {
             drawTube(aspect,scale);
             draw(ribbonProgram,ribbonVbo,ribbonCount,true,aspect,scale);
             draw(pointProgram,pointVbo,pointCount,false,aspect,scale);
+            drawSignals(aspect,scale);
             if(fourK)present4K();
             frames++;
             if(now-reportStart>=3000){
@@ -507,6 +559,18 @@ public final class HologramView extends GLSurfaceView {
         }
         void disable(int prog,String name){int loc=GLES20.glGetAttribLocation(prog,name);if(loc>=0)GLES20.glDisableVertexAttribArray(loc);}
         void val(int prog,String name,float value){GLES20.glUniform1f(GLES20.glGetUniformLocation(prog,name),value);}
+        void drawSignals(float aspect,float scale){
+            int prog=signalProgram;
+            GLES20.glUseProgram(prog);
+            val(prog,"uTime",t);val(prog,"uPhase",phase);val(prog,"uDrive",drive);val(prog,"uAspect",aspect);
+            val(prog,"uScale",scale);val(prog,"uPixel",2f/drawW);val(prog,"uPointScale",Math.max(.67f,Math.min(drawW,drawH)/720f));
+            val(prog,"uYaw",rotation.yaw);val(prog,"uPitch",rotation.pitch);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,signalVbo);
+            attrib(prog,"aPos",3,48,0);attrib(prog,"aEnd",3,48,12);attrib(prog,"aData",4,48,24);attrib(prog,"aCorner",2,48,40);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,signalCount);
+            disable(prog,"aPos");disable(prog,"aEnd");disable(prog,"aData");disable(prog,"aCorner");
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
+        }
         void drawTube(float aspect,float scale){
             int prog=tubeProgram;
             GLES20.glUseProgram(prog);

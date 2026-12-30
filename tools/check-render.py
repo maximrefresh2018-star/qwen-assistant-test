@@ -47,6 +47,7 @@ box=hi.getchannel("R").point(lambda x:255 if x>16 else 0).getbbox()
 assert box and box[0]>=21 and box[2]<=2139 and box[1]>=21 and box[3]<=3819,f"UHD orb clipped: {box}"
 assert (box[2]-box[0])/2160>.82,f"UHD orb too small: {box}"
 log=(root/"gpu-render.txt").read_text()
+assert "HENRY_NEURAL_PACKETS=36" in log, "Neural packet buffer missing"
 assert "HENRY_INTERNAL_FRAMEBUFFER=2160x3840" in log,"Renderer did not allocate real 4K"
 import re
 touch=(root/"touch-rotation.txt").read_text()

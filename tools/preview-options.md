@@ -31,3 +31,11 @@ Current source is the compact revision of variant #1. Main radii shifted inward,
 outer .94 veil and dust retain 90.5–92.5% short-side visible coverage (six 4K samples).
 Images Compact-1-4K.png and Compact-4-4K.png show the same 3D model in two phases,
 including manual yaw/pitch. Await user approval before launching release CI.
+
+## Approved compact geometry plus neural motion
+User approved compact core and requested drifting neurons/photons. This is the chosen release
+geometry, not a new unapproved style. 12 local clusters, 36 short three-dimensional paths,
+36 moving signal heads plus three trailing photons per path; the renderer draws these from
+the GPU time uniform, with fading ends. Sampled 4K width still 90.5–92.5%.
+Latest previews Neural-1-4K.png and Neural-4-4K.png match this source.
+Release version 0.5.0 (versionCode 6), unchanged package com.henry.assistant, owner signature.
