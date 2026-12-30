@@ -42,5 +42,18 @@ timeout 150 adb shell am instrument -w -r -e class com.henry.assistant.HologramI
 grep -q 'OK (1 test)' qa/instrumentation.txt
 adb logcat -d -s System.out TestRunner > qa/native-test-log.txt
 grep -q 'HENRY_NATIVE_ASR_READY silence_no_wake=true' qa/native-test-log.txt
-if [[ "$render_ok" != true ]]; then exit 1; fi
+# Verify the actual non-preview launch and microphone startup on the test emulator.
+timeout 20 adb shell pm grant "$pkg" android.permission.RECORD_AUDIO
+timeout 30 adb shell am start -W -n "$pkg/.MainActivity" | tee qa/start-real.txt
+grep -q 'Status: ok' qa/start-real.txt
+mic_ok=false
+for attempt in $(seq 1 10); do
+  sleep 1
+  timeout 10 adb logcat -d -s HenryVoice > qa/real-mic-log.txt
+  if grep -q 'HENRY_MIC_READY foreground=true rate=16000' qa/real-mic-log.txt; then mic_ok=true; break; fi
+done
+timeout 20 adb exec-out screencap -p > qa/real-listening.png
+timeout 20 adb shell am force-stop "$pkg"
+echo "HENRY_REAL_APP_MIC_READY=$mic_ok"
+if [[ "$render_ok" != true || "$mic_ok" != true ]]; then exit 1; fi
 echo 'HENRY_EMULATOR_QA_PASS'

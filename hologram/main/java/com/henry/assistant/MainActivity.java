@@ -130,6 +130,7 @@ public class MainActivity extends Activity {
             try(Recognizer rec=new Recognizer(model,RATE)){
                 audio.startRecording();
                 if(audio.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Не удалось начать запись");
+                android.util.Log.i("HenryVoice","HENRY_MIC_READY foreground=true rate=16000");
                 postState(token,"IDLE","СИСТЕМА В ОЖИДАНИИ","Скажите «Генри» или «Джарвис»");
                 boolean awaiting=false, partialWake=false;
                 long deadline=0, lastMeter=0;
