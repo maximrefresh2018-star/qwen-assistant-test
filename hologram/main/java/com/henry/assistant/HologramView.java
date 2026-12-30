@@ -9,7 +9,16 @@ import java.util.Random;
 /** Original procedural geometry, no movie assets. All curves rotate in perspective. */
 public final class HologramView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path path = new Path();
+    private final float[] arcLines=new float[4*160];
+    private final float[][] particleBatches=new float[12][1960];
+    private final int[] batchSizes=new int[12];
+    private final float[] linkLines=new float[4*980];
+    private final float[] tickMinor=new float[4*120], tickMajor=new float[4*24];
+    private final float[] waveLines=new float[4*48];
+    private final RectF bitmapDest=new RectF();
+    private final Paint bitmapPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private Bitmap background,coreGlow,smallGlow;
+    private int bgWidth,bgHeight;
     private final float[][] stars = new float[980][5];
     private final float[][] projected = new float[980][3];
     private final float[] wave = new float[48];
@@ -56,24 +65,33 @@ public final class HologramView extends View {
         float f=3.5f/(3.5f-zz);
         out[0]=cx+xx*f*radius;out[1]=cy+yy*f*radius;out[2]=zz;
     }
+    private Bitmap radialTexture(int center,int edge){
+        Bitmap b=Bitmap.createBitmap(256,256,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(b);Paint q=new Paint(Paint.ANTI_ALIAS_FLAG);
+        q.setShader(new RadialGradient(128,128,127,new int[]{center,edge,0},new float[]{0f,.45f,1f},Shader.TileMode.CLAMP));
+        c.drawCircle(128,128,127,q);return b;
+    }
+    private void textureGlow(Canvas c,Bitmap b,float x,float y,float r){
+        bitmapDest.set(x-r,y-r,x+r,y+r);c.drawBitmap(b,null,bitmapDest,bitmapPaint);
+    }
     private void orbital(Canvas c,float cx,float cy,float r,float a,float b,float tilt,float rr,float beg,float end,int alpha,float sw){
-        float[] q=orbitalProjection;float ca=(float)Math.cos(a),sa=(float)Math.sin(a),cb=(float)Math.cos(b),sb=(float)Math.sin(b),ct=(float)Math.cos(tilt),st=(float)Math.sin(tilt);path.reset();int n=Math.max(12,(int)((end-beg)*22));
+        float[] q=orbitalProjection;float ca=(float)Math.cos(a),sa=(float)Math.sin(a),cb=(float)Math.cos(b),sb=(float)Math.sin(b),ct=(float)Math.cos(tilt),st=(float)Math.sin(tilt);
+        int n=Math.min(160,Math.max(12,(int)((end-beg)*13))), count=0;float px=0,py=0;
         for(int i=0;i<=n;i++){float t=beg+(end-beg)*i/n;float xx=rr*(float)Math.cos(t), zz=rr*(float)Math.sin(t);
             project(xx,zz*st,zz*ct,ca,sa,cb,sb,q,cx,cy,r);
-            if(i==0)path.moveTo(q[0],q[1]);else path.lineTo(q[0],q[1]);
+            if(i>0){arcLines[count++]=px;arcLines[count++]=py;arcLines[count++]=q[0];arcLines[count++]=q[1];}
+            px=q[0];py=q[1];
         }
-        color(GOLD,alpha);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(sw);c.drawPath(path,p);p.setStyle(Paint.Style.FILL);
+        color(GOLD,alpha);p.setStrokeWidth(sw);c.drawLines(arcLines,0,count,p);
     }
-    @Override protected void onDraw(Canvas c) {
-        super.onDraw(c);float w=getWidth(),h=getHeight();if(w<1||h<1)return;
-        long now=SystemClock.uptimeMillis();float dt=Math.min(.05f,Math.max(0f,(now-lastFrame)*.001f));lastFrame=now;
-        float k=Math.min(w/420f,h/780f), t=(now-start)*.001f;
-        float drive=level;
-        if(mode.equals("SPEAK"))drive=Math.max(drive,.16f);
-        float ease=1f-(float)Math.exp(-dt*9f);smoothed+=(drive-smoothed)*ease;phase+=dt*(1.08f+smoothed*2.1f);
-        float cx=w*.5f,cy=h*.455f,rad=Math.min(w*.345f,h*.225f);
+    private void ensureBackground(float w,float h,float k,float cx,float cy,float rad){
+        if(background!=null&&bgWidth==(int)w&&bgHeight==(int)h)return;
+        if(background!=null)background.recycle();
+        bgWidth=(int)w;bgHeight=(int)h;
+        float scale=Math.min(1f,720f/w);
+        background=Bitmap.createBitmap(Math.max(1,(int)(w*scale)),Math.max(1,(int)(h*scale)),Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(background);c.scale(scale,scale);
         c.drawColor(Color.rgb(4,7,10));glow(c,cx,cy,rad*2.0f,0x263D1908,0x132A1104);
-        // quiet technical grid and inset framing
         for(float x=18*k;x<w;x+=26*k)line(c,x,98*k,x,h-106*k,15,.55f*k);
         for(float y=99*k;y<h-99*k;y+=26*k)line(c,18*k,y,w-18*k,y,15,.55f*k);
         float m=20*k, top=30*k;
@@ -84,13 +102,31 @@ public final class HologramView extends View {
         text(c,"ГОЛОСОВОЙ ИНТЕРФЕЙС",m+5*k,top+49*k,9*k,145,false,Paint.Align.LEFT);
         line(c,m,top+62*k,w-m,top+62*k,60,.75f*k);
         color(GOLD,210);c.drawCircle(w-m-3*k,top+48*k,2.4f*k,p);
-        // concentric instrumentation, asymmetrical arc panels
         glow(c,cx,cy,rad*1.28f,0x32FF7800,0x11FF7800);
         for(int i=0;i<4;i++){float r=rad*(1.12f+i*.105f);color(GOLD,34-i*4);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.65f*k);c.drawCircle(cx,cy,r,p);}
         p.setStyle(Paint.Style.FILL);
+        if(coreGlow==null)coreGlow=radialTexture(0x9EFFAA25,0x35FF6800);
+        if(smallGlow==null)smallGlow=radialTexture(0xFFFFDEA0,0x77FF9200);
+    }
+    @Override protected void onDraw(Canvas c) {
+        super.onDraw(c);float w=getWidth(),h=getHeight();if(w<1||h<1)return;
+        long now=SystemClock.uptimeMillis();float dt=Math.min(.05f,Math.max(0f,(now-lastFrame)*.001f));lastFrame=now;
+        float k=Math.min(w/420f,h/780f), t=(now-start)*.001f;
+        float drive=level;
+        if(mode.equals("SPEAK"))drive=Math.max(drive,.16f);
+        float ease=1f-(float)Math.exp(-dt*9f);smoothed+=(drive-smoothed)*ease;phase+=dt*(1.08f+smoothed*2.1f);
+        float cx=w*.5f,cy=h*.455f,rad=Math.min(w*.345f,h*.225f);
+        ensureBackground(w,h,k,cx,cy,rad);
+        bitmapDest.set(0,0,w,h);c.drawBitmap(background,null,bitmapDest,bitmapPaint);
+        float m=20*k;
+        int nMinor=0,nMajor=0;
         for(int i=0;i<144;i++){double a=i*Math.PI/72+phase*.025;float s=rad*1.42f, e=s+(i%6==0?7:2.7f)*k;
-            line(c,cx+(float)Math.cos(a)*s,cy+(float)Math.sin(a)*s,cx+(float)Math.cos(a)*e,cy+(float)Math.sin(a)*e,i%6==0?120:42,(i%6==0?1.1f:.65f)*k);
+            float ax=(float)Math.cos(a),ay=(float)Math.sin(a);float[] dst=i%6==0?tickMajor:tickMinor;
+            int n=i%6==0?nMajor:nMinor;dst[n++]=cx+ax*s;dst[n++]=cy+ay*s;dst[n++]=cx+ax*e;dst[n++]=cy+ay*e;
+            if(i%6==0)nMajor=n;else nMinor=n;
         }
+        color(GOLD,42);p.setStrokeWidth(.65f*k);c.drawLines(tickMinor,0,nMinor,p);
+        color(GOLD,120);p.setStrokeWidth(1.1f*k);c.drawLines(tickMajor,0,nMajor,p);
         for(int i=0;i<7;i++){float r=rad*(1.17f+i*.038f);color(GOLD,145-i*13);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth((i==0?2.0f:.8f)*k);float st=(i*67f+t*(i%2==0?5:-4))%360;c.drawArc(cx-r,cy-r,cx+r,cy+r,st,34+i*3,false,p);}
         p.setStyle(Paint.Style.FILL);
         float a=t*.22f,b=.37f+.16f*(float)Math.sin(t*.19f),rr=rad*(1f+smoothed*.035f);
@@ -102,20 +138,28 @@ public final class HologramView extends View {
         }
         float ca=(float)Math.cos(a),sa=(float)Math.sin(a),cb=(float)Math.cos(b),sb=(float)Math.sin(b);
         for(int i=0;i<stars.length;i++){project(stars[i][0],stars[i][1],stars[i][2],ca,sa,cb,sb,projected[i],cx,cy,rr);}
+        java.util.Arrays.fill(batchSizes,0);int links=0;
         for(int i=0;i<stars.length;i++){
             float[] q=projected[i];float f=(q[2]+1f)*.5f;float flick=.55f+.45f*(float)Math.sin(t*(.7f+stars[i][3]*.35f)+stars[i][4]);
-            int alpha=(int)(26+f*128+flick*45+smoothed*30);
-            if(i%5==0){float[] z=projected[(i+7)%stars.length];float dx=q[0]-z[0],dy=q[1]-z[1];if(dx*dx+dy*dy<rr*rr*.22f)line(c,q[0],q[1],z[0],z[1],(int)(alpha*.32f),.65f*k);}
-            color(i%11==0?HOT:GOLD,alpha);float size=k*(.45f+stars[i][3]*.57f)*(0.65f+f*.75f);
-            c.drawCircle(q[0],q[1],size,p);
-            if(i%19==0&&f>.57f)line(c,q[0]-4*k,q[1],q[0]+4*k,q[1],alpha/2,.6f*k);
+            int alpha=(int)(45+f*145+flick*50+smoothed*30);
+            int depth=Math.min(3,Math.max(0,alpha/64));int size=Math.min(2,(int)(stars[i][3]));
+            int batch=size*4+depth,n=batchSizes[batch];float[] points=particleBatches[batch];points[n++]=q[0];points[n++]=q[1];batchSizes[batch]=n;
+            if(i%5==0){float[] z=projected[(i+7)%stars.length];float dx=q[0]-z[0],dy=q[1]-z[1];
+                if(dx*dx+dy*dy<rr*rr*.22f){linkLines[links++]=q[0];linkLines[links++]=q[1];linkLines[links++]=z[0];linkLines[links++]=z[1];}}
         }
+        color(GOLD,65);p.setStrokeWidth(.65f*k);if(links>0)c.drawLines(linkLines,0,links,p);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for(int batch=0;batch<12;batch++)if(batchSizes[batch]>0){
+            int d=batch%4, sz=batch/4;color(d==3?HOT:GOLD,70+d*55);p.setStrokeWidth((1.1f+sz*.9f+d*.19f)*k);
+            c.drawPoints(particleBatches[batch],0,batchSizes[batch],p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
         // inner nucleus, luminous independently rotating paths.
-        glow(c,cx,cy,rad*.53f,0x7CFFAA25,0x2FFF6800);
+        textureGlow(c,coreGlow,cx,cy,rad*.53f);
         for(int i=0;i<9;i++){
             float r0=.22f+i*.051f;orbital(c,cx,cy,rr,-a*1.8f+i*.08f,b+.3f,(float)(i*.84),r0,phase+i*.5f,phase+i*.5f+4.0f,135+i*10,(.85f+smoothed*.9f)*k);
         }
-        glow(c,cx,cy,rad*.18f*(1+smoothed*.25f),0xFFFFDEA0,0x77FF9200);
+        textureGlow(c,smallGlow,cx,cy,rad*.18f*(1+smoothed*.25f));
         color(HOT,230);c.drawCircle(cx,cy,2.6f*k,p);
         // scanning bands and callouts
         float scan=cy+(float)Math.sin(t*.5f)*rad*.78f;line(c,cx-rad*1.13f,scan,cx+rad*1.13f,scan,35,.9f*k);
@@ -129,8 +173,9 @@ public final class HologramView extends View {
         for(int i=0;i<wave.length;i++){
             float shape=(float)Math.sin(Math.PI*(i+.5)/wave.length);float v=(.2f+.8f*(float)Math.abs(Math.sin(i*.72f+t*4.8f)));
             float target=(1.5f+smoothed*33f*v*shape)*k;wave[i]+=(target-wave[i])*(1f-(float)Math.exp(-dt*12f));
-            line(c,cx-waveW/2+i*step,waveY-wave[i],cx-waveW/2+i*step,waveY+wave[i],(int)(65+smoothed*155),1.25f*k);
+            int j=i*4;waveLines[j]=cx-waveW/2+i*step;waveLines[j+1]=waveY-wave[i];waveLines[j+2]=waveLines[j];waveLines[j+3]=waveY+wave[i];
         }
+        color(GOLD,(int)(65+smoothed*155));p.setStrokeWidth(1.25f*k);c.drawLines(waveLines,p);
         fitText(c,status,cx,sy-7*k,20*k,w-50*k,244,true);
         // two-line transcript with proper wrapping
         p.setTextSize(13*k);p.setTypeface(light);
