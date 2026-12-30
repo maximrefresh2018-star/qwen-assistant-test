@@ -50,6 +50,7 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
+          disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: PYTHONPATH="$RUNNER_TEMP/henry-pillow" bash tools/emulator-qa.sh

@@ -70,7 +70,14 @@ echo "HENRY_REAL_APP_MIC_READY=$mic_ok"
 if [[ "$render_ok" != true || "$mic_ok" != true ]]; then exit 1; fi
 # Load the exact, digest-verified production model into private app storage for QA only.
 timeout 20 adb shell run-as "$pkg" mkdir -p files/henry-ai
-timeout 180 adb exec-in run-as "$pkg" sh -c '"cat > files/henry-ai/qwen2.5-1.5b-instruct-q4_k_m.gguf"' < "$RUNNER_TEMP/henry-test.gguf"
+# Transfer as a normal ADB file, then copy with the app UID. Check device storage and digest.
+timeout 20 adb shell df -h /data
+timeout 240 adb push "$RUNNER_TEMP/henry-test.gguf" /data/local/tmp/henry-test.gguf
+timeout 20 adb shell chmod 644 /data/local/tmp/henry-test.gguf
+timeout 180 adb shell run-as "$pkg" cp /data/local/tmp/henry-test.gguf files/henry-ai/qwen2.5-1.5b-instruct-q4_k_m.gguf
+timeout 60 adb shell run-as "$pkg" sha256sum files/henry-ai/qwen2.5-1.5b-instruct-q4_k_m.gguf | tee qa/model-digest.txt
+grep -q '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e' qa/model-digest.txt
+timeout 20 adb shell rm /data/local/tmp/henry-test.gguf
 timeout 30 adb shell run-as "$pkg" stat -c %s files/henry-ai/qwen2.5-1.5b-instruct-q4_k_m.gguf | tee qa/model-size.txt
 grep -q 1117320736 qa/model-size.txt
 # No emulator FPS check. Execute actual Qwen inference and a live public web lookup.
