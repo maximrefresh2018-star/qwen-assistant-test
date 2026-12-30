@@ -1,15 +1,23 @@
-# Henry 0.5.0 draft — UHD wide-contour variants
-Pending user approval. Three actual GLSL previews in 2160 × 3840 were generated from the same
-geometry with a different structural ribbon thickness factor. Each checked at six phases
-including manual yaw/pitch and drive=1; measured width ratios: 89.3–93.1%, 89.6–93.2%, 89.7–93.4%.
-No clipping. All use scale .89 and radius soft cap .047; secondary trace count reduced from
-1437 to 617 ribbon segments. Each main luminous band is widened; to keep structure and
-framing, supporting traces and the centre are not multiplied uniformly and edge widths are capped.
-- #1 contour ×4: replace "mix(2.6,5.0" with "mix(2.2,4.0", ribbon halo "3.6)*0.25" with "4.1)*0.18".
-- #2 contour ×5: current draft, mix(2.6,5.0), halo exp(-d*d*3.6)*.25.
-- #3 contour ×6: replace "mix(2.6,5.0" with "mix(3.0,6.0", ribbon halo "3.6)*0.25" with "2.8)*0.34".
-User also requested finger rotation: GL-thread HologramRotation supports drag in both axes,
-inertia and cancellation; JVM self-check passed, full Android swipe still must be tested.
+# Henry 0.5.0 — cinematic UHD draft (pending approval)
+User approved size, rejected square slabs and requested volumetric golden dust and waves.
+Studied the reference provided, actual visual frames from
+https://rutube.ru/video/5f3a09fb759c89b744418a8c6012c17e/ (muted),
+and artist Matt Ebb's stills and technical description
+https://mattebb.cargo.site/Avengers-Age-of-Ultron
+plus VFX supervisor interview https://www.fxguide.com/fxfeatured/casting-the-vendors-on-avengers/.
+Use original procedural geometry; no film images, video or soundtrack in the application.
+
+Two actual 2160 × 3840 EGL previews, checked across six manual-rotation angles and drive levels.
+#1 (volume and transparency): current source.
+#2 (dust and bright waves): replace in TUBE_FRAGMENT "0.29+ink" with "0.35+ink",
+"rim*(0.18+0.44*lanes)" with "rim*(0.22+0.58*lanes)";
+POINT_FRAGMENT "0.61+0.48*cloudNoise" with "0.93+0.62*cloudNoise";
+RIBBON_FRAGMENT "2.7)*0.35" with "2.1)*0.46".
+Both maintain .89 framing; sampled visible widths 90.5–93.6% and 90.6–93.7%.
+Tube arcs are actual curved meshes with rounded tapered ends, surface channels,
+depth-weighted transparency, and traveling light pulse. The fog and particles
+are emitted in 3D and react to time/audio. No square slab structures.
+Two-axis drag and inertia: pure Java self-check passed, full Android swipe still must be tested.
 The Android draft allocates a real UHD 2160x3840 RGBA framebuffer on hardware that supports
 it even if the screen has a different native resolution. On GPU allocation failure, app
 falls back to native resolution without crashing; report that explicitly if it occurs.

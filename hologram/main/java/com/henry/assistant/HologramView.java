@@ -77,11 +77,12 @@ public final class HologramView extends GLSurfaceView {
         " float pulse=pow(shimmer(p,seed),4.0);"+
         " float wave=0.012*sin(uTime*2.0+layer)+uDrive*(0.016+0.062*pulse);"+
         " if(layer>2.5)wave+=0.014*sin(uTime*8.0+seed)+uDrive*0.09*pulse;"+
+        " if(layer>3.5){vec3 drift=vec3(sin(uTime*.64+seed*3.1),cos(uTime*.77+seed*2.2),sin(uTime*.53+seed*1.4));p+=drift*(0.014+0.018*uDrive); wave+=0.027*sin(length(p)*21.0-uTime*3.8+seed*.12)*(0.4+uDrive);}"+
         " p*=1.0+wave;p.xz=rot(uYaw)*p.xz;p.yz=rot(uPitch)*p.yz;float r=length(p);float excess=max(0.0,r-0.98);float bounded=min(r,0.98)+0.047*excess/(0.047+excess);return p*(bounded/max(r,0.00001));"+
         "}"+
         "vec2 screen(vec3 p){return p.xy*(4.4/(4.4-p.z))*uScale;}"+
         "float brightness(vec3 p,float strength,float seed,float layer){"+
-        "float depth=0.05+0.95*smoothstep(-0.54,0.49,p.z);"+
+        "float depth=0.16+0.84*smoothstep(-0.75,0.44,p.z);"+
         "if(layer>1.5&&layer<2.5)depth=max(depth,0.72);"+
         "float pulse=pow(shimmer(p,seed),5.0);"+
         "float flick=0.80+0.20*sin(uTime*(2.0+0.23*mod(seed,5.0))+seed*4.2);"+
@@ -100,7 +101,7 @@ public final class HologramView extends GLSurfaceView {
         "vec2 s=screen(p),e=screen(q),d=e-s;vec2 n=vec2(-d.y,d.x)/max(0.00002,length(d));"+
         "vec3 world=mix(p,q,aCorner.y);"+
         "float pulse=pow(shimmer(world,seed),4.0);"+
-        "float thick=mix(2.6,5.0,smoothstep(6.0,12.0,aData.w));if(layer==2.0)thick=min(thick,2.4);float width=aData.w*uPointScale*thick*(0.58+0.26*pulse+uDrive*0.16);"+
+        "float thick=mix(1.05,1.8,smoothstep(6.0,12.0,aData.w));float width=aData.w*uPointScale*thick*(0.58+0.26*pulse+uDrive*0.16);"+
         "vec2 center=mix(s,e,aCorner.y);float fit=max(1.0,uAspect);float fringe=min(uPixel*width,min(0.145,max(0.012,0.972-length(center)*fit))/fit);vec2 xy=center+n*aCorner.x*fringe;"+
         "gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
         "vCross=aCorner.x;vPulse=pulse;vAlong=aCorner.y;"+
@@ -110,26 +111,45 @@ public final class HologramView extends GLSurfaceView {
     private static final String RIBBON_FRAGMENT=
         "precision mediump float; uniform float uDetail; varying vec3 vColor; varying float vAlpha,vCross,vPulse,vAlong;"+
         "void main(){float d=abs(vCross);"+
-        "float core=1.0-smoothstep(0.36,0.61,d);float glow=exp(-d*d*3.6)*0.25;"+
+        "float core=1.0-smoothstep(0.27,0.55,d);float glow=exp(-d*d*2.7)*0.35;"+
         "float endGlow=0.64+0.36*smoothstep(0.0,0.18,min(vAlong,1.0-vAlong));float shape=(core*0.89+glow)*(1.0-smoothstep(0.73,1.0,d))*endGlow;"+
         "float filament=1.0-smoothstep(0.045,0.135,abs(d-0.34));float channels=0.5+0.5*cos(vAlong*37.699);float detail=1.0+uDetail*(0.25*filament*channels-0.075*(1.0-channels));gl_FragColor=vec4(vColor,vAlpha*shape*detail);}";
     // Each spark is now an independent camera-facing six-vertex mesh.
     // The full-resolution shader resolves its core, halo and diffraction;
     // unlike GL_POINTS, these billboards have no hardware point-size ceiling.
     private static final String POINT_VERTEX=COMMON+
-        "attribute vec3 aPos; attribute vec4 aData;attribute vec2 aCorner;varying mediump vec3 vColor;varying mediump float vAlpha,vHeat;varying mediump vec2 vUV;"+
+        "attribute vec3 aPos; attribute vec4 aData;attribute vec2 aCorner;varying mediump vec3 vColor;varying mediump float vAlpha,vHeat,vDust,vCloud,vSeed;varying mediump vec2 vUV;"+
         "void main(){float layer=aData.y;vec3 p=orient(aPos,layer,aData.z);vec2 xy=screen(p);"+
         "float pulse=pow(shimmer(p,aData.z),4.0);"+
         "float halfSize=aData.w*uPointScale*(0.82+0.5*pulse+0.4*uDrive)*uPixel*0.5;"+
         "if(length(p)>0.74)halfSize=min(halfSize,0.042/max(1.0,uAspect));"+
         "xy+=aCorner*halfSize;gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
-        "vAlpha=brightness(p,aData.x,aData.z,layer);vColor=tint(aData.x*0.65+pulse*0.42,layer);vUV=aCorner;vHeat=pulse*aData.x;}";
+        "vAlpha=brightness(p,aData.x,aData.z,layer);vColor=tint(aData.x*0.65+pulse*0.42,layer);vUV=aCorner;vHeat=pulse*aData.x;vDust=step(3.5,layer);vCloud=step(30.0,aData.w)*vDust;vSeed=aData.z;float front=0.5+0.5*sin(length(p)*18.0-uTime*4.3);vAlpha*=mix(1.0,0.37+1.05*front,vDust);}";
     private static final String POINT_FRAGMENT=
-        "precision mediump float; varying vec3 vColor; varying float vAlpha,vHeat;varying vec2 vUV;"+
+        "precision mediump float; varying vec3 vColor; varying float vAlpha,vHeat,vDust,vCloud,vSeed;varying vec2 vUV;"+
         "void main(){float d=length(vUV);"+
         "float halo=exp(-d*d*4.3)*0.46;float core=exp(-d*d*17.0)*0.81;"+
         "float pin=exp(-d*d*86.0)*0.28;float glint=exp(-abs(vUV.x)*36.0-abs(vUV.y)*8.0)+exp(-abs(vUV.y)*36.0-abs(vUV.x)*8.0);"+
-        "gl_FragColor=vec4(vColor,vAlpha*(halo+core+pin+glint*vHeat*0.18)*(1.0-smoothstep(0.82,1.0,d)));}";
+        "float spark=halo+core+pin+glint*vHeat*0.18;float cloudNoise=0.55+0.25*sin(vUV.x*8.0+vUV.y*5.0+vSeed)*cos(vUV.y*10.0-vSeed*.8)+0.20*sin(vUV.x*23.0-vUV.y*17.0+vSeed*2.0);float haze=exp(-d*d*3.4)*(0.61+0.48*cloudNoise);gl_FragColor=vec4(vColor,vAlpha*mix(spark,haze,vCloud)*(1.0-smoothstep(0.78,1.0,d)));}";
+    private static final String TUBE_VERTEX=COMMON+
+        "attribute vec3 aPos,aNormal;attribute vec4 aData;attribute vec2 aUV;"+
+        "varying mediump vec3 vColor;varying mediump float vAlpha,vFace,vWave,vSeed;varying mediump vec2 vUV;"+
+        "void main(){float layer=aData.y;float seed=aData.z;vec3 p=orient(aPos,layer,seed);"+
+        "vec3 dir=normalize(orient(aPos+aNormal*0.011,layer,seed)-p);"+
+        "vec2 xy=screen(p);gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
+        "vFace=dir.z;vUV=aUV;vSeed=seed;"+
+        "vWave=0.5+0.5*sin(aUV.x*21.0-uTime*5.2-seed*.42+length(p)*9.0);"+
+        "vAlpha=brightness(p,aData.x,seed,layer)*(0.86+0.58*vWave+0.35*uDrive);"+
+        "vColor=tint(aData.x*.75+vWave*.23,layer);}";
+    private static final String TUBE_FRAGMENT=
+        "precision mediump float;varying vec3 vColor;varying float vAlpha,vFace,vWave,vSeed;varying vec2 vUV;"+
+        "void main(){float face=smoothstep(-0.15,0.8,vFace);float rim=exp(-abs(vFace)*3.9);"+
+        "float lanes=pow(0.5+0.5*cos(vUV.y*25.13274+vSeed*.22),9.0);"+
+        "float cells=0.5+0.5*sin(vUV.x*138.0+vSeed*2.1);"+
+        "float current=pow(vWave,5.0);float ink=(0.17+0.83*lanes)*(0.47+0.80*cells)+current*.18;"+
+        "float envelope=smoothstep(0.0,0.07,vUV.x)*smoothstep(0.0,0.07,1.0-vUV.x);"+
+        "float intensity=(face*(0.29+ink)+rim*(0.18+0.44*lanes))*envelope;"+
+        "gl_FragColor=vec4(vColor,vAlpha*intensity);}";
     private static final String COMPOSITE_VERTEX=
         "attribute vec2 aCorner;uniform vec2 uFit,uUVScale;varying highp vec2 vUV;"+
         "void main(){gl_Position=vec4(aCorner*uFit,0.0,1.0);vUV=0.5+0.5*aCorner*uUVScale;}";
@@ -140,6 +160,7 @@ public final class HologramView extends GLSurfaceView {
     private static final class Geometry {
         final ArrayList<Float> ribbons=new ArrayList<>(600000);
         final ArrayList<Float> points=new ArrayList<>(50000);
+        final ArrayList<Float> tubes=new ArrayList<>(300000);
         final Random rng=new Random(703214);
         static final float PI=(float)Math.PI,TAU=PI*2;
         float random(){return rng.nextFloat();}
@@ -250,65 +271,108 @@ public final class HologramView extends GLSurfaceView {
                 }
             }
         }
+        void tubeVertex(float rad,float tilt,float yaw,float off,float start,float len,
+                        float layer,float seed,float strength,float thick,int i,int steps,int j,int sides){
+            float along=(float)i/steps, around=(float)j/sides;
+            float a=start+len*along, b=around*TAU;
+            float taper=.10f+.90f*Math.min(1f,(float)Math.sin(PI*along)*4.5f);
+            float flare=(.91f+.10f*(float)Math.sin(along*19f+seed)) * taper;
+            float[] c=ring(a,rad,tilt,yaw,off);
+            float[] rr=ring(a,1,tilt,yaw,0), nn=ring(0,0,tilt,yaw,1);
+            float cb=(float)Math.cos(b), sb=(float)Math.sin(b);
+            for(int axis=0;axis<3;axis++)tubes.add(c[axis]+thick*flare*(rr[axis]*cb+nn[axis]*sb*.62f));
+            for(int axis=0;axis<3;axis++)tubes.add(rr[axis]*cb+nn[axis]*sb);
+            tubes.add(strength);tubes.add(layer);tubes.add(seed);tubes.add(thick);
+            tubes.add(along);tubes.add(around);
+        }
+        void tubeArc(float rad,float tilt,float yaw,float off,float start,float len,float layer,float strength,float thick){
+            float seed=range(0,30);
+            int steps=Math.max(9,(int)(len*32)),sides=10;
+            for(int i=0;i<steps;i++){
+                for(int j=0;j<sides;j++){
+                    tubeVertex(rad,tilt,yaw,off,start,len,layer,seed,strength,thick,i,steps,j,sides);
+                    tubeVertex(rad,tilt,yaw,off,start,len,layer,seed,strength,thick,i+1,steps,j,sides);
+                    tubeVertex(rad,tilt,yaw,off,start,len,layer,seed,strength,thick,i+1,steps,j+1,sides);
+                    tubeVertex(rad,tilt,yaw,off,start,len,layer,seed,strength,thick,i,steps,j,sides);
+                    tubeVertex(rad,tilt,yaw,off,start,len,layer,seed,strength,thick,i+1,steps,j+1,sides);
+                    tubeVertex(rad,tilt,yaw,off,start,len,layer,seed,strength,thick,i,steps,j+1,sides);
+                }
+                // Little hot motes and scattered gaseous glow follow the arc;
+                // there is no rectangular slab behind any of the fragments.
+                if(i%4==0){
+                    float a=start+len*i/steps;
+                    point(ring(a,rad+range(-thick,thick),tilt,yaw,off),strength*.71f,layer,seed,range(5,15));
+                    point(ring(a,rad,tilt,yaw,off),strength*.15f,layer,seed,range(45,82));
+                }
+            }
+        }
+        void orbit(float rad,float tilt,float yaw,float off,float start,float extent,float layer,float width,int fragments){
+            float cursor=start,unit=extent/fragments;
+            for(int i=0;i<fragments;i++){
+                float len=unit*range(.60f,.91f);
+                float rr=rad+range(-.014f,.014f);
+                tubeArc(rr,tilt,yaw,off,cursor,len,layer,range(.56f,.92f),width*range(.77f,1.15f));
+                if(random()<.66f){
+                    // Recessed structure, several narrow bands running next to
+                    // the large optical channel rather than across its width.
+                    arc(rr-width*1.48f,tilt,yaw,off,cursor+len*.05f,len*.86f,layer,.44f,4.7f,Math.max(9,(int)(len*24)));
+                }
+                cursor+=unit;
+            }
+        }
         Geometry(){
-            // The outer shell is intentionally incomplete and denser around
-            // the swept bands. Empty sectors and recessed layers create depth.
-            for(int i=0;i<34;i++){
+            // The exterior is a broken gyroscope made of curved luminous
+            // channels, with fine circuit detail between its large sectors.
+            orbit(.95f,.64f,.30f,.005f,-.5f,TAU*.87f,0,.048f,5);
+            orbit(.91f,1.30f,1.14f,-.014f,.8f,TAU*.77f,0,.042f,5);
+            orbit(.90f,1.47f,-.59f,-.04f,-.6f,TAU*.55f,3,.034f,4);
+            orbit(.61f,.72f,1.2f,0f,.3f,TAU*.78f,1,.047f,4);
+            orbit(.53f,1.30f,-.22f,0f,-.7f,TAU*.71f,1,.035f,4);
+            orbit(.25f,.54f,.25f,0f,.1f,TAU*.90f,2,.023f,3);
+            orbit(.16f,1.15f,-.76f,0f,-.2f,TAU*.83f,2,.021f,3);
+
+            for(int i=0;i<106;i++){
                 float lon=range(0,TAU),lat=(float)Math.asin(range(-.97f,.97f));
                 float area=(float)(.42+.5*Math.sin(lon*2.7+lat*3.6));
-                if(random()>Math.max(.22f,area))continue;
-                circuit(lon,lat,range(.86f,1.0f),range(.25f,.76f),0,2+rng.nextInt(2));
+                if(random()>Math.max(.26f,area))continue;
+                circuit(lon,lat,range(.86f,1.0f),range(.23f,.69f),0,3+rng.nextInt(3));
             }
-            for(int i=0;i<10;i++){
+            for(int i=0;i<28;i++){
                 float lon=range(0,TAU),lat=range(-1.28f,1.28f);
-                dataPatch(lon,lat,range(.86f,1.002f),i%5==0?3:0,2+rng.nextInt(3),3+rng.nextInt(4));
+                dataPatch(lon,lat,range(.88f,1.002f),i%4==0?3:0,2+rng.nextInt(3),3+rng.nextInt(4));
             }
-            // Large plated arcs are the visual anchor, tilted as an orrery.
-            platter(1.00f,.62f,.30f,.015f,-.5f,TAU*.86f,0,34);
-            platter(.95f,1.18f,1.32f,-.012f,.85f,TAU*.74f,0,27);
-            platter(.91f,1.43f,-.42f,-.05f,-.75f,TAU*.58f,3,20);
-            // Additional fragmented, luminous boundary tracks on the outer
-            // disk, kept uneven to retain the cinematic asymmetric silhouette.
-            arc(.99f,.61f,.30f,.014f,-.6f,TAU*.43f,0,.85f,18f,46);
-            arc(.96f,.61f,.30f,.014f,2.4f,TAU*.30f,0,.70f,14f,36);
-            arc(.93f,1.18f,1.32f,-.012f,.75f,TAU*.40f,0,.76f,13f,40);
-            // Bronze outer ribs and parallel segmented boundaries.
-            for(int i=0;i<2;i++){
-                float tilt=range(.18f,2.7f),yaw=range(0,TAU),r=range(.85f,1.03f),a=range(0,TAU);
-                arc(r,tilt,yaw,range(-.025f,.025f),a,range(.25f,1.42f),0,range(.18f,.50f),range(6.5f,10.8f),10+rng.nextInt(16));
+            for(int i=0;i<36;i++)circuit(range(0,TAU),range(-1.2f,1.2f),range(.34f,.65f),
+                    range(.18f,.48f),1,2+rng.nextInt(3));
+            for(int i=0;i<16;i++){
+                float[] p=shell(range(0,TAU),range(-1.4f,1.4f),range(.07f,.24f));
+                point(p,range(.45f,.86f),2,range(0,30),range(8,19));
             }
-            for(int i=0;i<8;i++){
-                float lo=range(0,TAU),la=range(-1.27f,1.27f),r=range(.88f,1.0f),seed=range(0,30);
-                segment(shell(lo,la,r),shell(lo,la,r-range(.06f,.20f)),range(.16f,.44f),0,seed,range(5.5f,8.0f));
+            for(int i=0;i<18;i++)point(shell(range(0,TAU),range(-1,1),range(.015f,.13f)),
+                    range(.18f,.55f),2,range(0,30),range(44,118));
+            // Moving volume of suspended light: mixed tiny dust and soft
+            // translucent cloud particles on several warped spherical shells.
+            for(int i=0;i<1150;i++){
+                float lon=range(0,TAU),lat=(float)Math.asin(range(-1,1)),a=range(.0f,1f);
+                float r=.12f+.88f*(float)Math.sqrt(a);
+                float stream=.5f+.5f*(float)Math.sin(lon*3.1+lat*4.3);
+                float strength=range(.16f,.61f)*(.45f+.55f*stream);
+                point(shell(lon,lat,r),strength,4,range(0,30),range(2.3f,8.5f));
             }
-
-            // Smaller suspended computing shell, broad amber gyroscopic arcs,
-            // clearly separated from the exterior by a darker radial gap.
-            platter(.63f,.73f,1.2f,.0f,.3f,TAU*.76f,1,21);
-            platter(.55f,1.26f,-.22f,.01f,-.65f,TAU*.66f,1,18);
-            arc(.67f,.55f,-.65f,0,-.8f,TAU*.70f,1,.85f,21f,41);
-            arc(.59f,1.22f,.2f,0,.4f,TAU*.62f,1,.94f,19f,34);
-            for(int i=0;i<8;i++)circuit(range(0,TAU),range(-1.2f,1.2f),range(.34f,.65f),
-                    range(.17f,.49f),1,2+rng.nextInt(3));
-            for(int i=0;i<2;i++)arc(range(.25f,.53f),range(.0f,2.8f),range(0,TAU),0,range(0,TAU),range(.45f,2.0f),
-                    1,range(.24f,.56f),range(5.5f,8.0f),24);
-
-            for(int i=0;i<2;i++)dataPatch(range(0,TAU),range(-1.15f,1.15f),range(.35f,.60f),1,3+rng.nextInt(3),4+rng.nextInt(5));
-            // Bright central processor. Separate nested moving rings and
-            // small data chips, not a featureless white disc.
-            platter(.24f,.48f,.25f,0,0,TAU*.94f,2,14);
-            platter(.18f,1.16f,-.38f,0,-.5f,TAU*.85f,2,11);
-            arc(.28f,.65f,1.0f,0,.2f,4.5f,2,.92f,14.5f,32);
-            arc(.16f,.35f,-.75f,0,.3f,5.1f,2,.98f,13.4f,27);
-            for(int i=0;i<38;i++){
-                float[] p=shell(range(0,TAU),range(-1.4f,1.4f),range(.05f,.24f));
-                point(p,range(.34f,.83f),2,range(0,30),range(4,13));
+            for(int i=0;i<300;i++){
+                float lon=range(0,TAU),lat=(float)Math.asin(range(-1,1));
+                float r=range(.12f,.88f);
+                float cloud=.5f+.5f*(float)Math.sin(lon*3.8f+lat*2.4f);
+                point(shell(lon,lat,r),range(.032f,.13f)*(.35f+.65f*cloud),4,range(0,30),range(72,165));
             }
-            for(int i=0;i<15;i++)point(shell(range(0,TAU),range(-1,1),range(.015f,.075f)),
-                    range(.48f,.80f),2,range(0,30),range(38,70));
-            for(int i=0;i<165;i++){
-                float[] p=shell(range(0,TAU),range(-1.35f,1.35f),range(.84f,1.04f));
-                point(p,range(.16f,.66f),0,range(0,30),range(2.5f,9));
+            for(int i=0;i<230;i++){
+                float lon=range(0,TAU),lat=range(-1.5f,1.5f);
+                float r=.36f+.15f*(i%4)+.036f*(float)Math.sin(lon*4.0+lat*5.0);
+                point(shell(lon,lat,r),range(.10f,.27f),4,range(0,30),range(3.5f,9f));
+            }
+            // Sparkling, uneven shell boundary, scattered in depth.
+            for(int i=0;i<460;i++){
+                float lon=range(0,TAU),lat=range(-1.35f,1.35f);
+                point(shell(lon,lat,range(.88f,1.04f)),range(.18f,.62f),0,range(0,30),range(2.2f,7.8f));
             }
         }
         static FloatBuffer buffer(ArrayList<Float> a){
@@ -320,7 +384,7 @@ public final class HologramView extends GLSurfaceView {
 
     private final class SphereRenderer implements Renderer {
         static final int FRAME_W=2160,FRAME_H=3840;
-        int ribbonProgram,pointProgram,ribbonVbo,pointVbo,ribbonCount,pointCount,w,h;
+        int ribbonProgram,pointProgram,tubeProgram,ribbonVbo,pointVbo,tubeVbo,ribbonCount,pointCount,tubeCount,w,h;
         int frameBuffer,frameTexture,compositeProgram,compositeVbo;
         boolean fourK;
         int drawW,drawH;
@@ -334,12 +398,14 @@ public final class HologramView extends GLSurfaceView {
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE);
             ribbonProgram=program(RIBBON_VERTEX,RIBBON_FRAGMENT);
             pointProgram=program(POINT_VERTEX,POINT_FRAGMENT);
+            tubeProgram=program(TUBE_VERTEX,TUBE_FRAGMENT);
             Geometry g=new Geometry();
-            ribbonCount=g.ribbons.size()/12;pointCount=g.points.size()/9;
-            int[] buffers=new int[2];GLES20.glGenBuffers(2,buffers,0);
-            ribbonVbo=buffers[0];pointVbo=buffers[1];
+            ribbonCount=g.ribbons.size()/12;pointCount=g.points.size()/9;tubeCount=g.tubes.size()/12;
+            int[] buffers=new int[3];GLES20.glGenBuffers(3,buffers,0);
+            ribbonVbo=buffers[0];pointVbo=buffers[1];tubeVbo=buffers[2];
             upload(ribbonVbo,Geometry.buffer(g.ribbons));
             upload(pointVbo,Geometry.buffer(g.points));
+            upload(tubeVbo,Geometry.buffer(g.tubes));
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
             setup4K();
             prev=reportStart=SystemClock.uptimeMillis();frames=0;
@@ -361,6 +427,7 @@ public final class HologramView extends GLSurfaceView {
             GLES20.glEnable(GLES20.GL_BLEND);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             float aspect=(float)drawW/drawH,scale=.89f/Math.max(1f,aspect);
+            drawTube(aspect,scale);
             draw(ribbonProgram,ribbonVbo,ribbonCount,true,aspect,scale);
             draw(pointProgram,pointVbo,pointCount,false,aspect,scale);
             if(fourK)present4K();
@@ -437,6 +504,17 @@ public final class HologramView extends GLSurfaceView {
         }
         void disable(int prog,String name){int loc=GLES20.glGetAttribLocation(prog,name);if(loc>=0)GLES20.glDisableVertexAttribArray(loc);}
         void val(int prog,String name,float value){GLES20.glUniform1f(GLES20.glGetUniformLocation(prog,name),value);}
+        void drawTube(float aspect,float scale){
+            int prog=tubeProgram;
+            GLES20.glUseProgram(prog);
+            val(prog,"uTime",t);val(prog,"uPhase",phase);val(prog,"uDrive",drive);val(prog,"uAspect",aspect);
+            val(prog,"uScale",scale);val(prog,"uYaw",rotation.yaw);val(prog,"uPitch",rotation.pitch);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,tubeVbo);
+            attrib(prog,"aPos",3,48,0);attrib(prog,"aNormal",3,48,12);attrib(prog,"aData",4,48,24);attrib(prog,"aUV",2,48,40);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,tubeCount);
+            disable(prog,"aPos");disable(prog,"aNormal");disable(prog,"aData");disable(prog,"aUV");
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
+        }
         void draw(int prog,int vbo,int count,boolean ribbon,float aspect,float scale){
             GLES20.glUseProgram(prog);
             val(prog,"uTime",t);val(prog,"uPhase",phase);val(prog,"uDrive",drive);val(prog,"uAspect",aspect);

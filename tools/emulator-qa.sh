@@ -48,6 +48,7 @@ timeout 45 adb shell am start -W -n "$pkg/.MainActivity" --ez qa_preview true --
 grep -q 'Status: ok' qa/start-uhd.txt
 sleep 5
 timeout 30 adb exec-out screencap -p > qa/uhd.png
+timeout 20 adb logcat -d -s HenryRender > qa/uhd-render.txt
 timeout 20 adb shell am force-stop "$pkg"
 timeout 20 adb shell wm size 720x1600
 render_ok=true
