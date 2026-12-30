@@ -43,6 +43,7 @@ public class MainActivity extends Activity {
     private Model model; // owned by io thread
     private String utteranceId="";
     private int replyId;
+    private final SpeechEnvelope speechEnvelope=new SpeechEnvelope();
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -79,13 +80,25 @@ public class MainActivity extends Activity {
             }catch(RuntimeException ignored){voiceReady=false;}
         });
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
-            @Override public void onStart(String id){main.post(()->{if(id.equals(utteranceId)&&foreground){holo.level(.35f);}});}
+            @Override public void onBeginSynthesis(String id,int rate,int encoding,int channels){
+                speechEnvelope.reset(id,rate,channels,encoding==AudioFormat.ENCODING_PCM_16BIT);
+            }
+            @Override public void onAudioAvailable(String id,byte[] audio){speechEnvelope.append(id,audio);}
+            @Override public void onStart(String id){main.post(()->{
+                if(id.equals(utteranceId)&&foreground){holo.level(.35f);tickSpeech(id,SystemClock.elapsedRealtime());}
+            });}
             @Override public void onDone(String id){main.post(()->finishSpeech(id));}
             @Override public void onError(String id){main.post(()->finishSpeech(id));}
             @Override public void onRangeStart(String id,int start,int end,int frame){main.post(()->{
-                if(id.equals(utteranceId)&&speaking&&foreground){holo.level(.68f);main.postDelayed(()->{if(id.equals(utteranceId)&&speaking)holo.level(.22f);},180);}
+                if(id.equals(utteranceId)&&speaking&&foreground&&!speechEnvelope.hasData(id)){holo.level(.68f);main.postDelayed(()->{if(id.equals(utteranceId)&&speaking&&!speechEnvelope.hasData(id))holo.level(.22f);},180);}
             });}
         });
+    }
+    private void tickSpeech(String id,long playbackStart){
+        if(!foreground||!speaking||!id.equals(utteranceId))return;
+        float v=speechEnvelope.at(id,SystemClock.elapsedRealtime()-playbackStart);
+        if(v>=0)holo.level(v);
+        main.postDelayed(()->tickSpeech(id,playbackStart),25);
     }
     private void state(String mode,String title,String body){holo.state(mode,title,body);}
     private void immersive() {

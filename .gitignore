@@ -3,3 +3,5 @@ build/
 local.properties
 hologram/main/assets/model/
 *.apk
+
+.local-android-build/
