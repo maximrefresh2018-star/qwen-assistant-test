@@ -19,7 +19,10 @@ public class LocalAiInstrumentedTest {
   assertTrue("Actual math response: "+a,a.contains("5")||a.toLowerCase(Locale.ROOT).contains("пять"));
   System.out.println("HENRY_AI_QA math_ok="+a+" fruit_begin");
   // Specify the outer peel rather than the flesh; both can be different colors.
-  String b=LocalAi.generateRussian(m,p,"Какого цвета обычно кожура спелого банана? Ответь по-русски одним словом.","","",32);
+  String q="Какого цвета обычно кожура спелого банана?";
+  assertTrue(WebKnowledge.wantsSearch(q));
+  String b=new LocalAi(InstrumentationRegistry.getInstrumentation().getTargetContext()).reply(q,()->true);
+  assertTrue("Actual source missing: "+b,b.contains("Источник:"));
   assertTrue("Actual Russian response: "+b,b.toLowerCase(Locale.ROOT).replace('ё','е').contains("желт"));
   assertNotEquals(a,b);
   System.out.println("HENRY_LLM_REAL_ANSWERS math="+a+" fruit="+b);
