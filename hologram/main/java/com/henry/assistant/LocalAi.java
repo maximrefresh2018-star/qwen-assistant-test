@@ -63,12 +63,21 @@ final class LocalAi {
         WebKnowledge.Result r=WebKnowledge.wantsSearch(question)?WebKnowledge.search(question):new WebKnowledge.Result("","");
         if(!current.getAsBoolean())throw new InterruptedIOException("Cancelled");
         if(WebKnowledge.currentInfo(question)&&!r.available())return "Не удалось получить свежие сведения из интернета. Попробуйте позже.";
-        String response=generate(modelFile(context),prompt.build(question,r.provider,r.excerpts),160);
+        String response=generateRussian(modelFile(context),prompt,question,r.provider,r.excerpts,160);
         if(response.isEmpty())throw new IOException("Empty model answer");
         if(!current.getAsBoolean())throw new InterruptedIOException("Cancelled");
         prompt.remember(question,response);
         if(r.available())response+=" Источник: "+r.provider+".";
         return response;
+    }
+    static String generateRussian(File model,AiPrompt prompt,String question,String provider,String evidence,int tokens)throws Exception{
+        String raw=generate(model,prompt.build(question,provider,evidence),tokens);
+        if(!AiPrompt.mostlyNonRussian(raw))return raw;
+        // A small multilingual model sometimes ignores the response language;
+        // request a genuine second-pass translation, not a hardcoded answer.
+        String translated=generate(model,new AiPrompt().build("Переведи на русский язык следующий ответ, сохрани смысл, без пояснений: "+AiPrompt.safe(raw,360),"",""),tokens);
+        if(translated.isEmpty()||AiPrompt.mostlyNonRussian(translated))throw new IOException("Model did not produce Russian response");
+        return translated;
     }
     static String generate(File model,String prompt,int tokens)throws Exception{
         loadLibrary();nativeResetCancel();byte[] raw=nativeGenerate(model.getAbsolutePath().getBytes(StandardCharsets.UTF_8),prompt.getBytes(StandardCharsets.UTF_8),Math.min(4,Math.max(1,Runtime.getRuntime().availableProcessors()-1)),tokens);
