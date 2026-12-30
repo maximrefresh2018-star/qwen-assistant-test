@@ -8,18 +8,24 @@ import java.io.File;
 import java.util.Locale;
 @RunWith(AndroidJUnit4.class)
 public class LocalAiInstrumentedTest {
- @Test public void actualModelAndSearch() throws Exception {
+ private File model(){
   File m=LocalAi.modelFile(InstrumentationRegistry.getInstrumentation().getTargetContext());
-  assertEquals(LocalAi.MODEL_SIZE,m.length());
-  AiPrompt p=new AiPrompt();
+  assertEquals(LocalAi.MODEL_SIZE,m.length());return m;
+ }
+ @Test public void actualModelAndRussianAnswer() throws Exception {
+  File m=model(); AiPrompt p=new AiPrompt();
   System.out.println("HENRY_AI_QA math_begin");
   String a=LocalAi.generateRussian(m,p,"Сколько будет два плюс три? Ответь одной цифрой.","","",24);
   assertTrue("Actual math response: "+a,a.contains("5")||a.toLowerCase(Locale.ROOT).contains("пять"));
   System.out.println("HENRY_AI_QA math_ok="+a+" fruit_begin");
-  String b=LocalAi.generateRussian(m,p,"Какой цвет у зрелого банана? Ответь одним словом.","","",32);
+  // Specify the outer peel rather than the flesh; both can be different colors.
+  String b=LocalAi.generateRussian(m,p,"Какого цвета обычно кожура спелого банана? Ответь по-русски одним словом.","","",32);
   assertTrue("Actual Russian response: "+b,b.toLowerCase(Locale.ROOT).replace('ё','е').contains("желт"));
   assertNotEquals(a,b);
   System.out.println("HENRY_LLM_REAL_ANSWERS math="+a+" fruit="+b);
+ }
+ @Test public void actualWebSearchAndGroundedAnswer() throws Exception {
+  File m=model(); AiPrompt p=new AiPrompt();
   System.out.println("HENRY_AI_QA web_begin");
   WebKnowledge.Result r=WebKnowledge.search("столица Болгарии София");
   assertTrue("No public search results",r.available());

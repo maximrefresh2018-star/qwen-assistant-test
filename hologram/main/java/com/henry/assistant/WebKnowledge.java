@@ -24,7 +24,7 @@ final class WebKnowledge {
     static boolean wantsSearch(String q){
         String s=VoiceLogic.normalize(q);
         if(s.isEmpty()||s.startsWith("привет")||s.equals("кто ты")||s.equals("как дела")||s.contains("расскажи анекдот")||s.contains("придумай")||s.contains("напиши стих"))return false;
-        return s.matches(".*(?:найди|поищи|поиск|интернет|новост|свеж|актуаль|сегодня|погода|курс |когда |где |кто |что такое|почему |сколько |как работает|расскажи о|объясни|цена |стоимость|какая |какой |какие |какое ).*");
+        return s.matches(".*(?:найди|поищи|поиск|интернет|новост|свеж|актуаль|сегодня|погода|курс |когда |где |кто |что такое|почему |сколько |как работает|расскажи о|объясни|цена |стоимость|какая |какой |какие |какое |какого |какой цвет|какова |каков ).*");
     }
     static boolean currentInfo(String q){String s=VoiceLogic.normalize(q);return s.matches(".*(?:сегодня|сейчас|новост|актуаль|свеж|последн|погода|курс |цена |стоимость|найди|поищи|интернет|поиск).*");}
     private static String enc(String s){try{return URLEncoder.encode(s,"UTF-8");}catch(java.io.UnsupportedEncodingException impossible){throw new AssertionError(impossible);}}
