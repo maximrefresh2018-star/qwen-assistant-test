@@ -11,7 +11,7 @@ bt="$sdk/build-tools/35.0.0"
 expected=c99cb8534b4d185e620237f3dbfd2e9686148c64ff8eacaf1490d3a4286f7156
 test -s "$ks"; test -s "$passfile"; test -s "$input"
 "$bt/apksigner" verify "$input"
-"$bt/apksigner" sign --ks "$ks" --ks-key-alias henry --ks-pass "file:$passfile" --key-pass "file:$passfile" --out "$output" "$input"
+"$bt/apksigner" sign --ks "$ks" --ks-key-alias henry --ks-pass "file:$passfile" --out "$output" "$input"
 actual=$("$bt/apksigner" verify --verbose --print-certs "$output" | tee /dev/stderr | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
 test "$actual" = "$expected"
 "$bt/zipalign" -c -p 4 "$output"
