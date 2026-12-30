@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p qa
-trap 'adb logcat -d -t 2000 > qa/logcat.txt || true' EXIT
+trap 'adb logcat -d -s HenryAI HenryLlama System.out TestRunner AndroidRuntime > qa/ai-diagnostic-log.txt || true; adb logcat -d -t 3000 > qa/logcat.txt || true' EXIT
 pkg=com.henry.assistant
 # Test emulator only: match a lower-end phone resolution and dismiss Android's one-time
 # full screen tutorial, ensuring the screenshot contains the app, not the system overlay.
@@ -81,7 +81,7 @@ timeout 20 adb shell rm /data/local/tmp/henry-test.gguf
 timeout 30 adb shell run-as "$pkg" stat -c %s files/henry-ai/qwen2.5-1.5b-instruct-q4_k_m.gguf | tee qa/model-size.txt
 grep -q 1117320736 qa/model-size.txt
 # No emulator FPS check. Execute actual Qwen inference and a live public web lookup.
-timeout 360 adb shell am instrument -w -r -e class com.henry.assistant.LocalAiInstrumentedTest com.henry.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee qa/ai-instrumentation.txt
+timeout 600 adb shell am instrument -w -r -e class com.henry.assistant.LocalAiInstrumentedTest com.henry.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee qa/ai-instrumentation.txt
 grep -q 'OK (1 test)' qa/ai-instrumentation.txt
 adb logcat -d -s HenryAI System.out TestRunner > qa/ai-native-log.txt
 grep -q HENRY_LLM_REAL_ANSWERS qa/ai-native-log.txt

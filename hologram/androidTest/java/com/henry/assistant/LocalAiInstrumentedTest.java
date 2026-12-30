@@ -12,12 +12,15 @@ public class LocalAiInstrumentedTest {
   File m=LocalAi.modelFile(InstrumentationRegistry.getInstrumentation().getTargetContext());
   assertEquals(LocalAi.MODEL_SIZE,m.length());
   AiPrompt p=new AiPrompt();
+  System.out.println("HENRY_AI_QA math_begin");
   String a=LocalAi.generate(m,p.build("Сколько будет два плюс три? Ответь одним числом.","",""),24);
   assertTrue("Actual math response: "+a,a.contains("5")||a.toLowerCase(Locale.ROOT).contains("пять"));
+  System.out.println("HENRY_AI_QA math_ok="+a+" fruit_begin");
   String b=LocalAi.generate(m,p.build("Какой цвет у зрелого банана? Ответь одним словом.","",""),32);
   assertTrue("Actual Russian response: "+b,b.toLowerCase(Locale.ROOT).replace('ё','е').contains("желт"));
   assertNotEquals(a,b);
   System.out.println("HENRY_LLM_REAL_ANSWERS math="+a+" fruit="+b);
+  System.out.println("HENRY_AI_QA web_begin");
   WebKnowledge.Result r=WebKnowledge.search("столица Болгарии София");
   assertTrue("No public search results",r.available());
   System.out.println("HENRY_WEB_SEARCH_READY provider="+r.provider+" bytes="+r.excerpts.length());

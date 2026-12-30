@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 project(henry_llm LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
+# APK is debug-signed for QA, but inference kernels must be optimized in every build type.
+set(CMAKE_C_FLAGS_DEBUG "-O3 -g" CACHE STRING "Optimized native kernels" FORCE)
+set(CMAKE_CXX_FLAGS_DEBUG "-O3 -g" CACHE STRING "Optimized native kernels" FORCE)
+add_compile_options(-O3)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
