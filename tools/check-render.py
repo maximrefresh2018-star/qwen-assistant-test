@@ -22,14 +22,14 @@ for image in images:
     for box in ((0,0,w,int(h*.16)),(0,int(h*.84),w,h)):
         pixels=image.crop(box)
         assert not any(max(rgb)>5 for rgb in pixels.getdata()), "Unexpected UI or background outside hologram"
-# Three-pixel highlights prove the circuit ribbons are substantial;
+# Five-pixel highlights prove the circuit ribbons are substantial;
 # simple one-pixel lines cannot satisfy this check.
 thick=[]
 for im in images:
     mask=Image.new("L",im.size)
     mask.putdata([255 if r>110 and g>38 and r>g*1.1 else 0 for r,g,b in im.getdata()])
-    thick.append(sum(v>0 for v in mask.filter(ImageFilter.MinFilter(3)).getdata()))
-assert min(thick)>w*h*.0015,f"Too few broad luminous regions: {thick}"
+    thick.append(sum(v>0 for v in mask.filter(ImageFilter.MinFilter(5)).getdata()))
+assert min(thick)>w*h*.0018,f"Too few broad luminous regions: {thick}"
 import re
 rates=[float(m) for m in re.findall(r"HENRY_GPU_FPS=([0-9.]+)",(root/"gpu-render.txt").read_text())]
 assert rates and min(rates)>0, "Missing GPU render timing"

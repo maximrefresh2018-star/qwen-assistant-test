@@ -52,37 +52,37 @@ public final class HologramView extends GLSurfaceView {
         "}"+
         "vec2 screen(vec3 p){return p.xy*(4.4/(4.4-p.z))*uScale;}"+
         "float brightness(vec3 p,float strength,float seed,float layer){"+
-        "float depth=0.24+0.76*smoothstep(-0.85,0.48,p.z);"+
+        "float depth=0.13+0.87*smoothstep(-0.70,0.48,p.z);"+
         "if(layer>1.5&&layer<2.5)depth=max(depth,0.72);"+
         "float pulse=pow(shimmer(p,seed),5.0);"+
         "float flick=0.80+0.20*sin(uTime*(2.0+0.23*mod(seed,5.0))+seed*4.2);"+
         "return clamp(strength*depth*(0.89+0.65*pulse+uDrive*(0.40+1.25*pulse))*flick,0.008,1.0);"+
         "}"+
-        "vec3 tint(float heat,float layer){return mix(vec3(1.0,0.25,0.024),vec3(1.0,0.76,0.29),clamp(heat+(layer==2.0?0.16:0.0),0.0,1.0));}";
+        "vec3 tint(float heat,float layer){return mix(vec3(1.0,0.25,0.024),vec3(1.0,0.69,0.22),clamp(heat+(layer==2.0?0.16:0.0),0.0,1.0));}";
 
     // GPU ribbon expansion: two triangles with a soft glowing edge and a
     // distinct luminous centre. The size is measured in screen pixels rather
     // than relying on unsupported wide GL_LINES hardware.
     private static final String RIBBON_VERTEX=COMMON+
         "attribute vec3 aPos,aEnd; attribute vec4 aData; attribute vec2 aCorner;"+
-        "varying mediump vec3 vColor; varying mediump float vAlpha,vCross,vPulse;"+
+        "varying mediump vec3 vColor; varying mediump float vAlpha,vCross,vPulse,vAlong;"+
         "void main(){float layer=aData.y;float seed=aData.z;"+
         "vec3 p=orient(aPos,layer,seed);vec3 q=orient(aEnd,layer,seed);"+
         "vec2 s=screen(p),e=screen(q),d=e-s;vec2 n=vec2(-d.y,d.x)/max(0.00002,length(d));"+
         "vec3 world=mix(p,q,aCorner.y);"+
         "float pulse=pow(shimmer(world,seed),4.0);"+
-        "float width=aData.w*uPointScale*(0.75+0.6*pulse+uDrive*0.38);"+
+        "float width=aData.w*uPointScale*(0.58+0.26*pulse+uDrive*0.16);"+
         "vec2 xy=mix(s,e,aCorner.y)+n*aCorner.x*uPixel*width;"+
         "gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
-        "vCross=aCorner.x;vPulse=pulse;"+
+        "vCross=aCorner.x;vPulse=pulse;vAlong=aCorner.y;"+
         "vColor=tint(aData.x*0.68+pulse*0.34+uDrive*0.22,layer);"+
         "vAlpha=brightness(world,aData.x,seed,layer);"+
         "}";
     private static final String RIBBON_FRAGMENT=
-        "precision mediump float; varying vec3 vColor; varying float vAlpha,vCross,vPulse;"+
+        "precision mediump float; varying vec3 vColor; varying float vAlpha,vCross,vPulse,vAlong;"+
         "void main(){float d=abs(vCross);"+
-        "float core=exp(-d*d*13.0);float glow=exp(-d*d*2.8)*0.43;"+
-        "float shape=(core*0.92+glow)*(1.0-smoothstep(0.73,1.0,d));"+
+        "float core=1.0-smoothstep(0.29,0.61,d);float glow=exp(-d*d*2.7)*0.45;"+
+        "float endGlow=0.76+0.24*smoothstep(0.0,0.18,min(vAlong,1.0-vAlong));float shape=(core*0.94+glow)*(1.0-smoothstep(0.73,1.0,d))*endGlow;"+
         "gl_FragColor=vec4(vColor,vAlpha*shape);}";
     private static final String POINT_VERTEX=COMMON+
         "attribute vec3 aPos; attribute vec4 aData;varying mediump vec3 vColor;varying mediump float vAlpha;"+
@@ -131,7 +131,7 @@ public final class HologramView extends GLSurfaceView {
                 if(j%2==0)lon+=dir*range(.028f,.12f);
                 else lat=Math.max(-1.35f,Math.min(1.35f,lat+range(-.16f,.16f)));
                 float[] b=shell(lon,lat,radius);
-                float width=random()<.25f?range(3.2f,5.5f):range(1.4f,2.7f);
+                float width=random()<.25f?range(7.5f,11.5f):range(4.5f,7.2f);
                 segment(a,b,strength*range(.62f,1f),layer,seed,width);
                 a=b;
                 if(random()<.17f)point(b,strength,layer,seed,range(5,13));
@@ -150,7 +150,7 @@ public final class HologramView extends GLSurfaceView {
                 // Break the large arc into irregular data packets. A rotating
                 // cluster must never look like one drawn continuous circle.
                 float gate=(float)(Math.sin(i*.66+seed)+.48*Math.sin(i*.23+seed*.8));
-                if(gate>-.67f&&random()>.055f)
+                if(gate>-.82f&&random()>.045f)
                     segment(prev,next,s*range(.66f,1f),layer,seed,width*range(.78f,1.15f));
                 prev=next;
             }
@@ -165,19 +165,19 @@ public final class HologramView extends GLSurfaceView {
                 float gap=(float)(Math.sin(i*.21+tilt*7f)+.55*Math.sin(i*.47+yaw*2f));
                 if(gap<-.63f||random()<.075f+.12f*(1-field))continue;
                 float r=radius+range(-.021f,.02f)+(float)Math.sin(i*.31+tilt)*.013f;
-                float seed=range(0,30),strength=range(.33f,.92f);
-                float a0=a+step*range(.025f,.14f),a1=a+step*range(.62f,.95f);
+                float seed=range(0,30),strength=range(.34f,.78f);
+                float a0=a+step*range(.015f,.075f),a1=a+step*range(.76f,.99f);
                 // Solid-looking luminous blocks, not continuous thin wire.
-                segment(ring(a0,r,tilt,yaw,offset),ring(a1,r,tilt,yaw,offset),strength,layer,seed,range(4.5f,9f));
-                if(random()<.7f){
+                segment(ring(a0,r,tilt,yaw,offset),ring(a1,r,tilt,yaw,offset),strength,layer,seed,range(10f,16f));
+                if(random()<.33f){
                     float rr=r-res*1.7f;
-                    segment(ring(a0,rr,tilt,yaw,offset),ring(a1,rr,tilt,yaw,offset),strength*.64f,layer,seed,range(2.4f,5.5f));
-                    segment(ring(a0,r,tilt,yaw,offset),ring(a0,rr,tilt,yaw,offset),strength*.68f,layer,seed,range(2,4.2f));
+                    segment(ring(a0,rr,tilt,yaw,offset),ring(a1,rr,tilt,yaw,offset),strength*.64f,layer,seed,range(6.5f,10f));
+                    segment(ring(a0,r,tilt,yaw,offset),ring(a0,rr,tilt,yaw,offset),strength*.68f,layer,seed,range(6f,10f));
                 }
                 // During speech these little banks look like a curved equalizer.
-                if(random()<.72f){
+                if(random()<.45f){
                     float rr=r+range(.025f,.095f)*(.45f+field);
-                    segment(ring(a,r,tilt,yaw,offset),ring(a,rr,tilt,yaw,offset),strength*.72f,layer,seed,range(2.5f,5f));
+                    segment(ring(a,r,tilt,yaw,offset),ring(a,rr,tilt,yaw,offset),strength*.72f,layer,seed,range(5.5f,9f));
                     if(random()<.24f)point(ring(a,rr,tilt,yaw,offset),strength,layer,seed,range(7,15));
                 }
                 if(random()<.27f)point(ring((a0+a1)*.5f,r,tilt,yaw,offset),strength*.65f,layer,seed,range(12,27));
@@ -187,7 +187,7 @@ public final class HologramView extends GLSurfaceView {
         // glowing traces stack like fragments of a circuit board, with missing
         // rows and changing heights. None is a full ring.
         void dataPatch(float lon,float lat,float radius,float layer,int rows,int cols){
-            float seed=range(0,30),sx=range(.021f,.05f),sy=range(.026f,.055f);
+            float seed=range(0,30),sx=range(.042f,.081f),sy=range(.040f,.075f);
             for(int y=0;y<rows;y++){
                 if(random()<.12f)continue;
                 float la=lat+(y-rows*.5f)*sy;
@@ -200,8 +200,8 @@ public final class HologramView extends GLSurfaceView {
                     float r=radius+range(-.015f,.024f);
                     float heat=range(.3f,.93f);
                     float[] u=shell(a,la,r),v=shell(a+sx*range(.48f,.94f),la,r);
-                    segment(u,v,heat,layer,seed,range(2.5f,6.1f));
-                    if(random()<.44f)segment(v,shell(a+sx*.92f,la+sy*.57f,r),heat*.59f,layer,seed,range(2,4.0f));
+                    segment(u,v,heat,layer,seed,range(6.6f,11.1f));
+                    if(random()<.19f)segment(v,shell(a+sx*.92f,la+sy*.57f,r),heat*.59f,layer,seed,range(5,8.0f));
                     if(random()<.16f)point(u,heat*.72f,layer,seed,range(6.5f,14));
                 }
             }
@@ -209,60 +209,60 @@ public final class HologramView extends GLSurfaceView {
         Geometry(){
             // The outer shell is intentionally incomplete and denser around
             // the swept bands. Empty sectors and recessed layers create depth.
-            for(int i=0;i<490;i++){
+            for(int i=0;i<128;i++){
                 float lon=range(0,TAU),lat=(float)Math.asin(range(-.97f,.97f));
                 float area=(float)(.42+.5*Math.sin(lon*2.7+lat*3.6));
                 if(random()>Math.max(.22f,area))continue;
-                circuit(lon,lat,range(.86f,1.0f),range(.25f,.76f),0,4+rng.nextInt(7));
+                circuit(lon,lat,range(.86f,1.0f),range(.25f,.76f),0,2+rng.nextInt(4));
             }
-            for(int i=0;i<45;i++){
+            for(int i=0;i<23;i++){
                 float lon=range(0,TAU),lat=range(-1.28f,1.28f);
-                dataPatch(lon,lat,range(.86f,1.002f),i%5==0?3:0,3+rng.nextInt(5),4+rng.nextInt(8));
+                dataPatch(lon,lat,range(.86f,1.002f),i%5==0?3:0,2+rng.nextInt(3),3+rng.nextInt(4));
             }
             // Large plated arcs are the visual anchor, tilted as an orrery.
-            platter(1.00f,.62f,.30f,.015f,-.5f,TAU*.86f,0,131);
-            platter(.95f,1.18f,1.32f,-.012f,.85f,TAU*.74f,0,105);
-            platter(.91f,1.43f,-.42f,-.05f,-.75f,TAU*.58f,3,68);
+            platter(1.00f,.62f,.30f,.015f,-.5f,TAU*.86f,0,91);
+            platter(.95f,1.18f,1.32f,-.012f,.85f,TAU*.74f,0,68);
+            platter(.91f,1.43f,-.42f,-.05f,-.75f,TAU*.58f,3,46);
             // Additional fragmented, luminous boundary tracks on the outer
             // disk, kept uneven to retain the cinematic asymmetric silhouette.
-            arc(.99f,.61f,.30f,.014f,-.6f,TAU*.43f,0,.60f,6.6f,65);
-            arc(.96f,.61f,.30f,.014f,2.4f,TAU*.30f,0,.55f,5.3f,45);
-            arc(.93f,1.18f,1.32f,-.012f,.75f,TAU*.40f,0,.59f,5.2f,60);
+            arc(.99f,.61f,.30f,.014f,-.6f,TAU*.43f,0,.85f,18f,46);
+            arc(.96f,.61f,.30f,.014f,2.4f,TAU*.30f,0,.70f,14f,36);
+            arc(.93f,1.18f,1.32f,-.012f,.75f,TAU*.40f,0,.76f,13f,40);
             // Bronze outer ribs and parallel segmented boundaries.
-            for(int i=0;i<16;i++){
+            for(int i=0;i<5;i++){
                 float tilt=range(.18f,2.7f),yaw=range(0,TAU),r=range(.85f,1.03f),a=range(0,TAU);
-                arc(r,tilt,yaw,range(-.025f,.025f),a,range(.25f,1.42f),0,range(.18f,.50f),range(1.7f,3.8f),10+rng.nextInt(16));
+                arc(r,tilt,yaw,range(-.025f,.025f),a,range(.25f,1.42f),0,range(.18f,.50f),range(6.5f,10.8f),10+rng.nextInt(16));
             }
-            for(int i=0;i<82;i++){
+            for(int i=0;i<19;i++){
                 float lo=range(0,TAU),la=range(-1.27f,1.27f),r=range(.88f,1.0f),seed=range(0,30);
-                segment(shell(lo,la,r),shell(lo,la,r-range(.06f,.20f)),range(.16f,.44f),0,seed,range(1.6f,3.5f));
+                segment(shell(lo,la,r),shell(lo,la,r-range(.06f,.20f)),range(.16f,.44f),0,seed,range(5.5f,8.0f));
             }
 
             // Smaller suspended computing shell, broad amber gyroscopic arcs,
             // clearly separated from the exterior by a darker radial gap.
-            platter(.63f,.73f,1.2f,.0f,.3f,TAU*.76f,1,86);
-            platter(.55f,1.26f,-.22f,.01f,-.65f,TAU*.66f,1,69);
-            arc(.67f,.55f,-.65f,0,-.8f,TAU*.70f,1,.65f,7.8f,52);
-            arc(.59f,1.22f,.2f,0,.4f,TAU*.62f,1,.78f,9.0f,46);
-            for(int i=0;i<115;i++)circuit(range(0,TAU),range(-1.2f,1.2f),range(.34f,.65f),
-                    range(.17f,.49f),1,3+rng.nextInt(5));
-            for(int i=0;i<15;i++)arc(range(.25f,.53f),range(.0f,2.8f),range(0,TAU),0,range(0,TAU),range(.45f,2.0f),
-                    1,range(.24f,.56f),range(1.6f,3.5f),24);
+            platter(.63f,.73f,1.2f,.0f,.3f,TAU*.76f,1,52);
+            platter(.55f,1.26f,-.22f,.01f,-.65f,TAU*.66f,1,44);
+            arc(.67f,.55f,-.65f,0,-.8f,TAU*.70f,1,.85f,21f,41);
+            arc(.59f,1.22f,.2f,0,.4f,TAU*.62f,1,.94f,19f,34);
+            for(int i=0;i<21;i++)circuit(range(0,TAU),range(-1.2f,1.2f),range(.34f,.65f),
+                    range(.17f,.49f),1,2+rng.nextInt(3));
+            for(int i=0;i<5;i++)arc(range(.25f,.53f),range(.0f,2.8f),range(0,TAU),0,range(0,TAU),range(.45f,2.0f),
+                    1,range(.24f,.56f),range(5.5f,8.0f),24);
 
-            for(int i=0;i<14;i++)dataPatch(range(0,TAU),range(-1.15f,1.15f),range(.35f,.60f),1,3+rng.nextInt(3),4+rng.nextInt(5));
+            for(int i=0;i<5;i++)dataPatch(range(0,TAU),range(-1.15f,1.15f),range(.35f,.60f),1,3+rng.nextInt(3),4+rng.nextInt(5));
             // Bright central processor. Separate nested moving rings and
             // small data chips, not a featureless white disc.
-            platter(.24f,.48f,.25f,0,0,TAU*.94f,2,43);
-            platter(.18f,1.16f,-.38f,0,-.5f,TAU*.85f,2,36);
-            arc(.28f,.65f,1.0f,0,.2f,4.5f,2,.77f,6.8f,44);
-            arc(.16f,.35f,-.75f,0,.3f,5.1f,2,.85f,5.5f,38);
-            for(int i=0;i<70;i++){
+            platter(.24f,.48f,.25f,0,0,TAU*.94f,2,30);
+            platter(.18f,1.16f,-.38f,0,-.5f,TAU*.85f,2,24);
+            arc(.28f,.65f,1.0f,0,.2f,4.5f,2,.92f,14.5f,32);
+            arc(.16f,.35f,-.75f,0,.3f,5.1f,2,.98f,13.4f,27);
+            for(int i=0;i<38;i++){
                 float[] p=shell(range(0,TAU),range(-1.4f,1.4f),range(.05f,.24f));
                 point(p,range(.34f,.83f),2,range(0,30),range(4,13));
             }
-            for(int i=0;i<10;i++)point(shell(range(0,TAU),range(-1,1),range(.015f,.075f)),
-                    range(.16f,.39f),2,range(0,30),range(18,44));
-            for(int i=0;i<520;i++){
+            for(int i=0;i<15;i++)point(shell(range(0,TAU),range(-1,1),range(.015f,.075f)),
+                    range(.48f,.80f),2,range(0,30),range(38,70));
+            for(int i=0;i<165;i++){
                 float[] p=shell(range(0,TAU),range(-1.35f,1.35f),range(.84f,1.04f));
                 point(p,range(.16f,.66f),0,range(0,30),range(2.5f,9));
             }
