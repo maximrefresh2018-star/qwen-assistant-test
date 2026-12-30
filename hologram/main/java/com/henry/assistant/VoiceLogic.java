@@ -16,14 +16,4 @@ final class VoiceLogic {
         Matcher m = WAKE.matcher(n);
         return m.find() ? n.substring(m.end()).trim() : "";
     }
-    static String reply(String s) {
-        String n = normalize(s);
-        if(n.isEmpty()) return "Я на связи. Скажите команду.";
-        if(n.contains("привет") || n.contains("здравствуй")) return "Здравствуйте. Система готова к работе.";
-        if(n.contains("как дела") || n.contains("статус") || n.contains("провер")) return "Все демонстрационные системы работают. Связь установлена.";
-        if(n.contains("который час") || n.contains("сколько времени") || n.equals("время"))
-            return "Сейчас " + new java.text.SimpleDateFormat("HH:mm", new Locale("ru","RU")).format(new java.util.Date()) + ".";
-        if(n.contains("кто ты")) return "Я Генри. Сейчас работаю в демонстрационном режиме. Искусственный интеллект пока не подключён.";
-        return "Я услышал: " + n + ". Сейчас доступен только демонстрационный режим.";
-    }
 }

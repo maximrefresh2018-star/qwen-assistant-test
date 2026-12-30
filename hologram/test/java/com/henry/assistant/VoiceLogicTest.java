@@ -15,9 +15,4 @@ public class VoiceLogicTest {
         assertEquals("",VoiceLogic.afterWake("Генри"));
         assertEquals("",VoiceLogic.afterWake("случайная речь"));
     }
-    @Test public void offlineResponse() {
-        assertTrue(VoiceLogic.reply("кто ты").contains("демонстрационном"));
-        assertTrue(VoiceLogic.reply("привет").contains("Здравствуйте"));
-        assertTrue(VoiceLogic.reply("неизвестная команда").contains("неизвестная команда"));
-    }
 }

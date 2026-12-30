@@ -488,7 +488,7 @@ public final class HologramView extends GLSurfaceView {
             if(fourK)present4K();
             frames++;
             if(now-reportStart>=3000){
-                android.util.Log.i("HenryRender",String.format(java.util.Locale.US,"HENRY_GPU_FPS=%.1f frames=%d",(frames*1000f)/(now-reportStart),frames));
+                // No emulator FPS estimate: physical device performance is measured by the owner.
                 frames=0;reportStart=now;
             }
         }

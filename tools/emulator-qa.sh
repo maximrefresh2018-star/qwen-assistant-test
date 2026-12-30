@@ -35,11 +35,7 @@ for mode in IDLE LISTEN SPEAK; do
     timeout 20 adb exec-out screencap -p > qa/idle_motion.png
   fi
 done
-# Measure active animation from the actual window in speaking state.
-timeout 20 adb shell dumpsys gfxinfo "$pkg" reset > qa/reset.txt
-sleep 5
 timeout 20 adb logcat -d -s HenryRender > qa/gpu-render.txt
-timeout 20 adb shell dumpsys gfxinfo "$pkg" framestats > qa/framestats.txt
 timeout 20 adb shell am force-stop "$pkg"
 # Test the same live renderer on a true 2160x3840 Android display.
 # Keep low-resolution speed samples separate from the UHD screenshot.
@@ -72,4 +68,16 @@ timeout 20 adb exec-out screencap -p > qa/real-listening.png
 timeout 20 adb shell am force-stop "$pkg"
 echo "HENRY_REAL_APP_MIC_READY=$mic_ok"
 if [[ "$render_ok" != true || "$mic_ok" != true ]]; then exit 1; fi
+# Load the exact, digest-verified production model into private app storage for QA only.
+timeout 20 adb shell run-as "$pkg" mkdir -p files/henry-ai
+timeout 180 adb exec-in run-as "$pkg" sh -c '"cat > files/henry-ai/qwen2.5-1.5b-instruct-q4_k_m.gguf"' < "$RUNNER_TEMP/henry-test.gguf"
+timeout 30 adb shell run-as "$pkg" stat -c %s files/henry-ai/qwen2.5-1.5b-instruct-q4_k_m.gguf | tee qa/model-size.txt
+grep -q 1117320736 qa/model-size.txt
+# No emulator FPS check. Execute actual Qwen inference and a live public web lookup.
+timeout 360 adb shell am instrument -w -r -e class com.henry.assistant.LocalAiInstrumentedTest com.henry.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee qa/ai-instrumentation.txt
+grep -q 'OK (1 test)' qa/ai-instrumentation.txt
+adb logcat -d -s HenryAI System.out TestRunner > qa/ai-native-log.txt
+grep -q HENRY_LLM_REAL_ANSWERS qa/ai-native-log.txt
+grep -q HENRY_WEB_SEARCH_READY qa/ai-native-log.txt
+grep -q HENRY_WEB_GROUNDED_ANSWER qa/ai-native-log.txt
 echo 'HENRY_EMULATOR_QA_PASS'

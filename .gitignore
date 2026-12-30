@@ -5,3 +5,8 @@ hologram/main/assets/model/
 *.apk
 
 .local-android-build/
+
+third_party/
+.research/
+.cxx/
+hologram/main/assets/licenses/

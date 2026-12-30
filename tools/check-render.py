@@ -1,8 +1,7 @@
-"""Check actual ADB screenshots and capture timing from renderer framestats."""
+"""Check actual ADB screenshots, touch and UHD framebuffer; no FPS measurement."""
 import csv, sys
 from pathlib import Path
 from PIL import Image, ImageChops, ImageFilter
-from statistics import median
 
 root=Path("qa")
 images=[Image.open(root/f"{n}.png").convert("RGB") for n in ("idle","idle_motion","listen","speak")]
@@ -53,6 +52,4 @@ import re
 touch=(root/"touch-rotation.txt").read_text()
 events=re.findall(r"HENRY_TOUCH_ROTATION yaw=([-0-9.Ee+]+) pitch=([-0-9.Ee+]+)",touch)
 assert any(abs(float(y))>.1 and abs(float(p))>.1 for y,p in events),"Two-axis swipe did not rotate"
-rates=[float(m) for m in re.findall(r"HENRY_GPU_FPS=([0-9.]+)",(root/"gpu-render.txt").read_text())]
-assert rates and min(rates)>0, "Missing GPU render timing"
-print(f"HENRY_RENDER_QA emulator_gpu_fps={median(rates):.1f} samples={len(rates)} changed_pixels={different} thick_pixels={min(thick)} clean_black_background=true internal_4k=true surface_4k=true touch_rotation=true width_ratio={min(spans):.3f}")
+print(f"HENRY_RENDER_QA changed_pixels={different} thick_pixels={min(thick)} clean_black_background=true internal_4k=true surface_4k=true touch_rotation=true width_ratio={min(spans):.3f}")

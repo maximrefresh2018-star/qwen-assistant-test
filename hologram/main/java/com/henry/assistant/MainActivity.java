@@ -29,13 +29,15 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Offline, foreground-only microphone. No LLM, account, network, or audio retention. */
+/** Foreground microphone, private local LLM, optional keyless public web lookup. No stored audio. */
 public class MainActivity extends Activity {
     private static final int RATE=16000, MIC_PERMISSION=71;
     private static final Locale RU=new Locale("ru","RU");
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private HologramView holo;
+    private LocalAi ai;
+    private Runnable pendingAfterSpeech;
     private TextToSpeech tts;
     private boolean voiceReady, permissionAsked, speaking, preview, permissionDenied;
     private volatile boolean foreground, destroyed;
@@ -66,6 +68,7 @@ public class MainActivity extends Activity {
             else state("IDLE","СИСТЕМА В ОЖИДАНИИ","Скажите «Генри» или «Джарвис»");
             return;
         }
+        ai=new LocalAi(this);
         tts=new TextToSpeech(this,result->{
             if(destroyed||tts==null)return;
             if(result!=TextToSpeech.SUCCESS)return;
@@ -130,12 +133,12 @@ public class MainActivity extends Activity {
         } else state("ERROR","МИКРОФОН НЕДОСТУПЕН","Разрешите микрофон в настройках Android и откройте приложение снова.");
     }
     @Override protected void onStop(){
-        foreground=false;generation++;speaking=false;utteranceId="";holo.level(0);
+        foreground=false;generation++;speaking=false;utteranceId="";pendingAfterSpeech=null;LocalAi.cancel();holo.level(0);
         if(tts!=null)tts.stop();
         super.onStop();
     }
     @Override protected void onDestroy(){
-        destroyed=true;foreground=false;generation++;main.removeCallbacksAndMessages(null);
+        destroyed=true;foreground=false;generation++;pendingAfterSpeech=null;LocalAi.cancel();main.removeCallbacksAndMessages(null);
         if(tts!=null){tts.stop();tts.shutdown();tts=null;}
         io.execute(()->{if(model!=null){model.close();model=null;}});
         io.shutdown();super.onDestroy();
@@ -243,20 +246,58 @@ public class MainActivity extends Activity {
     private static void delete(File f){if(f.isDirectory()){File[] a=f.listFiles();if(a!=null)for(File c:a)delete(c);}if(f.exists())f.delete();}
     private void respond(String command){
         if(!foreground||speaking)return;
-        generation++;speaking=true;holo.level(.25f);String response=VoiceLogic.reply(command);
-        state("SPEAK","ОТВЕЧАЮ",response);
+        int token=++generation;
+        speaking=true;
+        String normalized=VoiceLogic.normalize(command);
+        if(normalized.equals("время")||normalized.contains("который час")||normalized.contains("сколько времени")){
+            speak("Сейчас "+new java.text.SimpleDateFormat("HH:mm",RU).format(new java.util.Date())+".",null);return;
+        }
+        boolean allowMetered=normalized.startsWith("скачай модель")||normalized.startsWith("загрузи модель");
+        if(!ai.installed()){
+            if(!allowMetered&&!ai.canDownload()){
+                speak("Для первого запуска нужна модель размером один целых одна десятая гигабайта. Подключитесь к вай фай или скажите: Генри, скачай модель, если согласны на мобильный интернет.",null);return;
+            }
+            speak("Загружаю бесплатную модель Генри. Это один целых одна десятая гигабайта, только один раз. Оставьте приложение открытым.",()->runAi(token,command,allowMetered));
+        }else runAi(token,command,allowMetered);
+    }
+    private void runAi(int token,String command,boolean meteredAllowed){
+        if(!current(token))return;
+        speaking=true;state("THINK","ОБРАБОТКА","Генри готовит ответ");holo.level(.45f);
+        io.execute(()->{
+            String result;
+            try{
+                ai.ensureModel(()->current(token),meteredAllowed);
+                if(!current(token))return;
+                if(VoiceLogic.normalize(command).startsWith("скачай модель")||VoiceLogic.normalize(command).startsWith("загрузи модель"))result="Модель установлена. Задайте мне вопрос.";
+                else result=ai.reply(command,()->current(token));
+            }catch(Exception|LinkageError err){
+                String msg=err.getMessage();
+                if("WIFI_REQUIRED".equals(msg))result="Загрузка приостановлена. Подключитесь к вай фай и повторите вопрос.";
+                else if("STORAGE_REQUIRED".equals(msg))result="Недостаточно места. Освободите примерно один целых две десятых гигабайта.";
+                else if(!ai.installed())result="Не удалось загрузить модель. Проверьте интернет и повторите команду. Загрузка продолжится с сохранённого места.";
+                else result="Не удалось сформировать ответ. Попробуйте ещё раз.";
+                android.util.Log.w("HenryAI","HENRY_LLM_ERROR "+err.getClass().getSimpleName());
+            }
+            final String answer=result;main.post(()->{if(current(token))speak(answer,null);});
+        });
+    }
+    private void speak(String response,Runnable next){
+        speaking=true;pendingAfterSpeech=next;holo.level(.25f);state("SPEAK","ОТВЕЧАЮ",response);
         String id="reply-"+(++replyId);utteranceId=id;
         if(voiceReady&&tts!=null&&tts.speak(response,TextToSpeech.QUEUE_FLUSH,null,id)==TextToSpeech.SUCCESS){
-            main.postDelayed(()->{if(speaking&&id.equals(utteranceId)){tts.stop();finishSpeech(id);}},20000);
+            main.postDelayed(()->{if(speaking&&id.equals(utteranceId)){tts.stop();finishSpeech(id);}},60000);
         }else{
-            state("SPEAK","ТЕКСТОВЫЙ ОТВЕТ",response+" (Русский офлайн-голос не установлен)");
-            main.postDelayed(()->finishSpeech(id),5000);
+            // No fake audio: notify Android if the required Russian voice is absent.
+            android.widget.Toast.makeText(this,"Установите русский голос синтеза речи в настройках Android",android.widget.Toast.LENGTH_LONG).show();
+            main.postDelayed(()->finishSpeech(id),3000);
         }
     }
     private void finishSpeech(String id){
         if(!speaking||!id.equals(utteranceId))return;
-        speaking=false;utteranceId="";holo.level(0);
-        if(foreground&&!destroyed)startListening();
+        Runnable next=pendingAfterSpeech;pendingAfterSpeech=null;utteranceId="";holo.level(0);
+        if(!foreground||destroyed){speaking=false;return;}
+        if(next!=null){next.run();return;}
+        speaking=false;startListening();
     }
     // Called solely from debug instrumentation; no audio or mic impersonation.
     void qaState(String mode,String title,String body,float v){
