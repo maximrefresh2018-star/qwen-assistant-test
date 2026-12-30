@@ -94,10 +94,10 @@ public final class HologramView extends GLSurfaceView {
             // Emit sparse tiny glow points along conductors, rather than a second
             // expensive full-screen blur or software renderer.
             float dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
-            int samples=Math.min(9,Math.max(1,(int)(Math.sqrt(dx*dx+dy*dy+dz*dz)*95)));
+            int samples=Math.min(6,Math.max(1,(int)(Math.sqrt(dx*dx+dy*dy+dz*dz)*65)));
             for(int i=0;i<samples;i++){
                 float u=(i+.5f)/samples;
-                point(mix(a,b,u),strength*.52f,layer,seed,range(3.0f,5.6f));
+                point(mix(a,b,u),strength*.66f,layer,seed,range(3.2f,5.6f));
             }
             if(random()<.38f)point(a,strength,layer,seed,range(5.5f,11.0f));
             if(random()<.055f)point(a,strength*.52f,layer,seed,range(15,27));

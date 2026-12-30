@@ -9,6 +9,10 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.Bundle;
+import android.os.Build;
+import android.graphics.Color;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -41,12 +45,18 @@ public class MainActivity extends Activity {
     private int replyId;
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         WindowManager.LayoutParams lp=getWindow().getAttributes();lp.preferredRefreshRate=60f;getWindow().setAttributes(lp);
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        getWindow().setStatusBarColor(Color.BLACK);
+        getWindow().setNavigationBarColor(Color.BLACK);
+        if(Build.VERSION.SDK_INT>=29){
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+        getWindow().getDecorView().setBackgroundColor(Color.BLACK);
+        if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         holo=new HologramView(this);setContentView(holo);
+        immersive();
         preview=BuildConfig.DEBUG && getIntent().getBooleanExtra("qa_preview",false);
         if(preview){
             String m=getIntent().getStringExtra("qa_state");
@@ -78,7 +88,24 @@ public class MainActivity extends Activity {
         });
     }
     private void state(String mode,String title,String body){holo.state(mode,title,body);}
-    @Override protected void onResume(){super.onResume();if(holo!=null)holo.onResume();}
+    private void immersive() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsetsController c=getWindow().getInsetsController();
+            if(c!=null){
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(WindowInsets.Type.systemBars());
+            }
+        }
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus){
+        super.onWindowFocusChanged(hasFocus);
+        if(hasFocus)immersive();
+    }
+    @Override protected void onResume(){super.onResume();if(holo!=null)holo.onResume();immersive();}
     @Override protected void onPause(){if(holo!=null)holo.onPause();super.onPause();}
     @Override protected void onStart(){
         super.onStart();foreground=true;
