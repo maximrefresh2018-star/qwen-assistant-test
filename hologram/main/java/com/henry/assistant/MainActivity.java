@@ -3,6 +3,7 @@ package com.henry.assistant;
 import android.Manifest;
 import android.app.Activity;
 import android.content.pm.PackageManager;
+import android.content.Context;
 import android.content.res.AssetManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -47,7 +48,13 @@ public class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         holo=new HologramView(this);setContentView(holo);
         preview=BuildConfig.DEBUG && getIntent().getBooleanExtra("qa_preview",false);
-        if(preview){state("IDLE","СИСТЕМА В ОЖИДАНИИ","Скажите «Генри» или «Джарвис»");return;}
+        if(preview){
+            String m=getIntent().getStringExtra("qa_state");
+            if("LISTEN".equals(m)){state("LISTEN","СЛУШАЮ ВАС","Назовите команду");holo.level(.65f);}
+            else if("SPEAK".equals(m)){state("SPEAK","ОТВЕЧАЮ","Здравствуйте. Система готова к работе.");holo.level(.85f);}
+            else state("IDLE","СИСТЕМА В ОЖИДАНИИ","Скажите «Генри» или «Джарвис»");
+            return;
+        }
         tts=new TextToSpeech(this,result->{
             if(destroyed||tts==null)return;
             if(result!=TextToSpeech.SUCCESS)return;
@@ -113,7 +120,7 @@ public class MainActivity extends Activity {
         AudioRecord audio=null;
         try {
             if(!current(token))return;
-            if(model==null)model=new Model(prepareModel().getAbsolutePath());
+            if(model==null)model=new Model(prepareModel(this).getAbsolutePath());
             if(!current(token))return;
             int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
             if(min<=0)throw new IOException("Недоступен формат микрофона");
@@ -168,18 +175,18 @@ public class MainActivity extends Activity {
             if(audio!=null){try{audio.stop();}catch(RuntimeException ignored){}audio.release();}
         }
     }
-    File prepareModel()throws IOException {
-        File root=new File(getFilesDir(),"speech-ru-022"), marker=new File(root,".complete");
+    static synchronized File prepareModel(Context context)throws IOException {
+        File root=new File(context.getFilesDir(),"speech-ru-022"), marker=new File(root,".complete");
         if(marker.isFile())return root;
-        File tmp=new File(getFilesDir(),"speech-ru-copy");
+        File tmp=new File(context.getFilesDir(),"speech-ru-copy");
         delete(tmp);delete(root);
-        copyAsset(getAssets(),"model",tmp);
+        copyAsset(context.getAssets(),"model",tmp);
         if(!new File(tmp,"am/final.mdl").isFile())throw new IOException("Model incomplete");
         try(FileOutputStream f=new FileOutputStream(new File(tmp,".complete"))){f.write(1);}
         if(!tmp.renameTo(root))throw new IOException("Model installation failed");
         return root;
     }
-    private void copyAsset(AssetManager assets,String asset,File dest)throws IOException {
+    private static void copyAsset(AssetManager assets,String asset,File dest)throws IOException {
         String[] list=assets.list(asset);
         if(list!=null&&list.length>0){
             if(!dest.mkdirs()&&!dest.isDirectory())throw new IOException("mkdir failed");
@@ -190,7 +197,7 @@ public class MainActivity extends Activity {
             }
         }
     }
-    private void delete(File f){if(f.isDirectory()){File[] a=f.listFiles();if(a!=null)for(File c:a)delete(c);}if(f.exists())f.delete();}
+    private static void delete(File f){if(f.isDirectory()){File[] a=f.listFiles();if(a!=null)for(File c:a)delete(c);}if(f.exists())f.delete();}
     private void respond(String command){
         if(!foreground||speaking)return;
         generation++;speaking=true;holo.level(.25f);String response=VoiceLogic.reply(command);

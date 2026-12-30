@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p qa
+trap 'adb logcat -d -t 2000 > qa/logcat.txt || true' EXIT
+pkg=com.henry.assistant
+apk=$(find build/outputs/apk/debug -name '*.apk' -print -quit)
+test_apk=$(find build/outputs/apk/androidTest/debug -name '*.apk' -print -quit)
+test -s "$apk"; test -s "$test_apk"
+timeout 60 adb install -r -t "$apk"
+timeout 60 adb install -r -t "$test_apk"
+for mode in IDLE LISTEN SPEAK; do
+  timeout 30 adb shell am force-stop "$pkg"
+  timeout 45 adb shell am start -W -n "$pkg/.MainActivity" --ez qa_preview true --es qa_state "$mode" | tee "qa/start-$mode.txt"
+  grep -q 'Status: ok' "qa/start-$mode.txt"
+  sleep 2
+  timeout 20 adb exec-out screencap -p > "qa/${mode,,}.png"
+  test -s "qa/${mode,,}.png"
+  if [[ "$mode" = IDLE ]]; then
+    sleep 1
+    timeout 20 adb exec-out screencap -p > qa/idle_motion.png
+  fi
+done
+# Measure active animation from the actual window in speaking state.
+timeout 20 adb shell dumpsys gfxinfo "$pkg" reset > qa/reset.txt
+sleep 5
+timeout 20 adb shell dumpsys gfxinfo "$pkg" framestats > qa/framestats.txt
+timeout 20 adb shell am force-stop "$pkg"
+python3 tools/check-render.py | tee qa/render-metrics.txt
+# Native model load on Android and real PCM decode, without any UI-idle wait.
+timeout 150 adb shell am instrument -w -r -e class com.henry.assistant.HologramInstrumentedTest com.henry.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee qa/instrumentation.txt
+grep -q 'OK (1 test)' qa/instrumentation.txt
+adb logcat -d -s System.out TestRunner > qa/native-test-log.txt
+grep -q 'HENRY_NATIVE_ASR_READY silence_no_wake=true' qa/native-test-log.txt
+echo 'HENRY_EMULATOR_QA_PASS'
