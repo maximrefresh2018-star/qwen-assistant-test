@@ -22,8 +22,13 @@ jobs:
         run: bash tools/prepare-model.sh
       - name: Prepare pinned llama.cpp and Android native toolchain
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          manager="$(command -v sdkmanager || true)"
+          if [[ -z "$manager" ]]; then manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)"; fi
+          test -x "$manager"
+          echo "Using Android SDK at $sdk"
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null || true
+          "$manager" --sdk_root="$sdk" "ndk;27.2.12479018" "cmake;3.22.1"
           bash tools/prepare-llm.sh
       - name: Download verified Qwen model for actual inference test
         run: bash tools/prepare-qa-llm.sh
