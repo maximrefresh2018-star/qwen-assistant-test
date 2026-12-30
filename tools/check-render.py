@@ -17,25 +17,12 @@ assert different>200,f"Only {different} changed pixels"
 assert sum(1 for r,g,b in a.getdata() if r>90 and r>g*1.12 and g>b*1.2)>150,"No amber orb"
 for state in images[2:]:
     assert ImageChops.difference(images[0],state).getbbox() is not None
-rows=[]
-ui=[]
-header=None
-for line in (root/"framestats.txt").read_text().splitlines():
-    if line.startswith("Flags,") and "IntendedVsync," in line and "FrameCompleted," in line:
-        header=next(csv.reader([line]))
-    elif line.startswith("0,") and header:
-        try:
-            d=dict(zip(header,next(csv.reader([line]))))
-            start=int(d["IntendedVsync"]);end=int(d["FrameCompleted"])
-            if 0<end-start<1_000_000_000:
-                rows.append((start,end))
-                if "SyncQueued" in d and "DrawStart" in d:
-                    issue=(int(d["SyncQueued"])-int(d["DrawStart"]))/1e6
-                    if 0<=issue<1000: ui.append(issue)
-        except (ValueError, KeyError): pass
-rows=sorted(set(rows))
-assert len(rows)>=15,f"Missing frame metrics, got {len(rows)}"
-ms=sorted((e-s)/1e6 for s,e in rows)
-fps=(len(rows)-1)/((rows[-1][0]-rows[0][0])/1e9) if rows[-1][0]>rows[0][0] else 0
-assert fps>0
-print(f"HENRY_RENDER_QA frames={len(rows)} median_ms={median(ms):.2f} p95_ms={ms[int(.95*(len(ms)-1))]:.2f} emulator_fps={fps:.1f} changed_pixels={different} ui_record_median_ms={median(ui) if ui else -1:.2f}")
+# Corners and regions above/below the centered sphere must remain solid black.
+for image in images:
+    for box in ((0,0,w,int(h*.16)),(0,int(h*.84),w,h)):
+        pixels=image.crop(box)
+        assert not any(max(rgb)>5 for rgb in pixels.getdata()), "Unexpected UI or background outside hologram"
+import re
+rates=[float(m) for m in re.findall(r"HENRY_GPU_FPS=([0-9.]+)",(root/"gpu-render.txt").read_text())]
+assert rates and min(rates)>0, "Missing GPU render timing"
+print(f"HENRY_RENDER_QA emulator_gpu_fps={median(rates):.1f} samples={len(rates)} changed_pixels={different} clean_black_background=true")

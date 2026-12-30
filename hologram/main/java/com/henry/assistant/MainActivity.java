@@ -78,6 +78,8 @@ public class MainActivity extends Activity {
         });
     }
     private void state(String mode,String title,String body){holo.state(mode,title,body);}
+    @Override protected void onResume(){super.onResume();if(holo!=null)holo.onResume();}
+    @Override protected void onPause(){if(holo!=null)holo.onPause();super.onPause();}
     @Override protected void onStart(){
         super.onStart();foreground=true;
         if(preview)return;

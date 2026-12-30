@@ -33,6 +33,7 @@ done
 # Measure active animation from the actual window in speaking state.
 timeout 20 adb shell dumpsys gfxinfo "$pkg" reset > qa/reset.txt
 sleep 5
+timeout 20 adb logcat -d -s HenryRender > qa/gpu-render.txt
 timeout 20 adb shell dumpsys gfxinfo "$pkg" framestats > qa/framestats.txt
 timeout 20 adb shell am force-stop "$pkg"
 render_ok=true

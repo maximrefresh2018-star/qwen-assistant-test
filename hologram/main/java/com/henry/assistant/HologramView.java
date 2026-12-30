@@ -1,191 +1,267 @@
 package com.henry.assistant;
 
 import android.content.Context;
-import android.graphics.*;
+import android.opengl.GLES20;
+import android.opengl.GLSurfaceView;
 import android.os.SystemClock;
-import android.view.View;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.util.ArrayList;
 import java.util.Random;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
 
-/** Original procedural geometry, no movie assets. All curves rotate in perspective. */
-public final class HologramView extends View {
-    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final float[] arcLines=new float[4*160];
-    private final float[][] particleBatches=new float[12][1960];
-    private final int[] batchSizes=new int[12];
-    private final float[] linkLines=new float[4*980];
-    private final float[] tickMinor=new float[4*120], tickMajor=new float[4*24];
-    private final float[] waveLines=new float[4*48];
-    private final RectF bitmapDest=new RectF();
-    private final Paint bitmapPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-    private Bitmap background,coreGlow,smallGlow;
-    private int bgWidth,bgHeight;
-    private final float[][] stars = new float[980][5];
-    private final float[][] projected = new float[980][3];
-    private final float[] wave = new float[48];
-    private final long start = SystemClock.uptimeMillis();
-    private String mode="BOOT", status="ИНИЦИАЛИЗАЦИЯ", subtitle="Подготовка локального распознавания речи";
-    private float level=0f, smoothed=0f, phase=0f;
-    private long lastFrame=start;
-    private final Typeface medium=Typeface.create("sans-serif-medium",Typeface.NORMAL);
-    private final Typeface light=Typeface.create("sans-serif-light",Typeface.NORMAL);
-    private final float[] orbitalProjection=new float[3];
-    private static final int GOLD=Color.rgb(255,169,61), HOT=Color.rgb(255,221,153);
-    public HologramView(Context c) {
-        super(c);setBackgroundColor(Color.rgb(4,7,10));setContentDescription("Голографический интерфейс Генри");
-        Random r=new Random(49218);
-        for(int i=0;i<stars.length;i++){
-            double a=2*Math.PI*r.nextDouble(), u=2*r.nextDouble()-1, q=Math.sqrt(1-u*u);
-            float shell=i<690 ? .91f+r.nextFloat()*.09f : .28f+r.nextFloat()*.61f;
-            stars[i][0]=(float)(Math.cos(a)*q*shell);stars[i][1]=(float)(u*shell);stars[i][2]=(float)(Math.sin(a)*q*shell);
-            stars[i][3]=.55f+r.nextFloat()*1.7f;stars[i][4]=r.nextFloat()*6.28f;
-        }
+/**
+ * An entirely procedural volumetric amber circuit hologram.
+ * Geometry is stable, GPU projected and animated in three dimensions.
+ * No film frames, text, controls, waveform, background grids or UI chrome.
+ */
+public final class HologramView extends GLSurfaceView {
+    private volatile String mode = "BOOT";
+    private volatile float level;
+    public HologramView(Context context) {
+        super(context);
+        setEGLContextClientVersion(2);
+        setPreserveEGLContextOnPause(true);
+        setRenderer(new SphereRenderer());
+        setRenderMode(RENDERMODE_CONTINUOUSLY);
+        setContentDescription("Генри. Голограмма");
     }
-    void state(String mode,String title,String body) {
-        this.mode=mode;status=title;subtitle=body;setContentDescription("Генри. "+title+". "+body);invalidate();
+    void state(String mode, String title, String body) {
+        this.mode=mode;
+        // Accessibility remains available; this is never drawn into the screen.
+        setContentDescription("Генри. "+title+". "+body);
     }
     void level(float v){level=Math.min(1f,Math.max(0f,v));}
     String mode(){return mode;}
-    private void color(int c,int a){p.setShader(null);p.setColor(c);p.setAlpha(Math.max(0,Math.min(255,a)));p.setStyle(Paint.Style.FILL);}
-    private void line(Canvas c,float x,float y,float x2,float y2,int a,float width){
-        color(GOLD,a);p.setStrokeWidth(width);c.drawLine(x,y,x2,y2,p);
-    }
-    private void text(Canvas c,String s,float x,float y,float size,int alpha,boolean bold,Paint.Align align) {
-        color(HOT,alpha);p.setTextSize(size);p.setTypeface(bold?medium:light);p.setTextAlign(align);c.drawText(s,x,y,p);
-    }
-    private void fitText(Canvas c,String s,float cx,float y,float size,float maxWidth,int alpha,boolean bold) {
-        p.setTextSize(size);p.setTypeface(bold?medium:light);
-        if(p.measureText(s)>maxWidth)size*=maxWidth/p.measureText(s);
-        text(c,s,cx,y,size,alpha,bold,Paint.Align.CENTER);
-    }
-    private void glow(Canvas c,float x,float y,float radius,int center,int edge) {
-        p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setShader(new RadialGradient(x,y,Math.max(radius,1),new int[]{center,edge,0},new float[]{0f,.45f,1f},Shader.TileMode.CLAMP));c.drawCircle(x,y,radius,p);p.setShader(null);
-    }
-    private void project(float x,float y,float z,float ca,float sa,float cb,float sb,float[] out,float cx,float cy,float radius){
-        float xx=x*ca+z*sa, zz=-x*sa+z*ca, yy=y*cb-zz*sb;zz=y*sb+zz*cb;
-        float f=3.5f/(3.5f-zz);
-        out[0]=cx+xx*f*radius;out[1]=cy+yy*f*radius;out[2]=zz;
-    }
-    private Bitmap radialTexture(int center,int edge){
-        Bitmap b=Bitmap.createBitmap(256,256,Bitmap.Config.ARGB_8888);
-        Canvas c=new Canvas(b);Paint q=new Paint(Paint.ANTI_ALIAS_FLAG);
-        q.setShader(new RadialGradient(128,128,127,new int[]{center,edge,0},new float[]{0f,.45f,1f},Shader.TileMode.CLAMP));
-        c.drawCircle(128,128,127,q);return b;
-    }
-    private void textureGlow(Canvas c,Bitmap b,float x,float y,float r){
-        bitmapDest.set(x-r,y-r,x+r,y+r);c.drawBitmap(b,null,bitmapDest,bitmapPaint);
-    }
-    private void orbital(Canvas c,float cx,float cy,float r,float a,float b,float tilt,float rr,float beg,float end,int alpha,float sw){
-        float[] q=orbitalProjection;float ca=(float)Math.cos(a),sa=(float)Math.sin(a),cb=(float)Math.cos(b),sb=(float)Math.sin(b),ct=(float)Math.cos(tilt),st=(float)Math.sin(tilt);
-        int n=Math.min(160,Math.max(12,(int)((end-beg)*13))), count=0;float px=0,py=0;
-        for(int i=0;i<=n;i++){float t=beg+(end-beg)*i/n;float xx=rr*(float)Math.cos(t), zz=rr*(float)Math.sin(t);
-            project(xx,zz*st,zz*ct,ca,sa,cb,sb,q,cx,cy,r);
-            if(i>0){arcLines[count++]=px;arcLines[count++]=py;arcLines[count++]=q[0];arcLines[count++]=q[1];}
-            px=q[0];py=q[1];
+
+    private static final String VERTEX =
+        "precision highp float; attribute vec3 aPos; attribute vec4 aData;"+
+        "uniform float uTime,uPhase,uDrive,uAspect,uScale,uPointScale;"+
+        "varying mediump vec3 vColor; varying mediump float vAlpha;"+
+        "mat2 spin(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}"+
+        "void main(){float layer=aData.y;float seed=aData.z;vec3 p=aPos;"+
+        "float a=uPhase*(layer<0.5?0.065:(layer<1.5?-0.12:0.21));"+
+        "p.xz=spin(a+layer*0.17)*p.xz;"+
+        "p.yz=spin(0.38+0.12*sin(uTime*0.24+layer))*p.yz;"+
+        "p.xy=spin(-0.2+0.075*sin(uTime*0.20+layer))*p.xy;"+
+        "float wave=0.5+0.5*sin(7.5*p.y+5.0*p.x-uPhase*2.7+seed*0.18);"+
+        "float breath=1.0+uDrive*(0.012+0.015*wave)+0.006*sin(uTime*0.9+layer);p*=breath;"+
+        "float perspective=3.9/(3.9-p.z);"+
+        "gl_Position=vec4(p.x*perspective*uScale,p.y*perspective*uScale*uAspect,0.0,1.0);"+
+        "float depth=clamp(0.78+p.z*0.48,0.22,1.0);"+
+        "float scan=pow(wave,6.0);float flicker=0.84+0.16*sin(seed*4.0+uTime*2.3);"+
+        "float intensity=aData.x*depth*flicker*(1.16+0.48*scan+uDrive*(0.45+0.62*scan));"+
+        "float heat=clamp(aData.x*0.72+uDrive*scan*0.38,0.0,1.0);"+
+        "vColor=mix(vec3(1.0,0.27,0.025),vec3(1.0,0.83,0.35),heat);"+
+        "if(layer>1.5){vColor=mix(vColor,vec3(1.0,0.92,0.53),0.23);}"+
+        "vAlpha=clamp(intensity,0.01,0.98);"+
+        "gl_PointSize=clamp(aData.w*uPointScale*(0.82+0.40*depth)*(1.0+0.45*uDrive*scan),1.0,90.0);"+
+        "}";
+    private static final String LINE_FRAGMENT =
+        "precision mediump float; varying mediump vec3 vColor; varying mediump float vAlpha;"+
+        "void main(){gl_FragColor=vec4(vColor,vAlpha);}";
+    private static final String POINT_FRAGMENT =
+        "precision mediump float; varying mediump vec3 vColor; varying mediump float vAlpha;"+
+        "void main(){float d=length(gl_PointCoord-vec2(0.5))*2.0;"+
+        "float aura=exp(-d*d*4.4)*0.37;float center=exp(-d*d*23.0)*0.94;"+
+        "float shape=(aura+center)*(1.0-smoothstep(0.8,1.0,d));"+
+        "gl_FragColor=vec4(vColor,vAlpha*shape);}";
+    private static final class Geometry {
+        final ArrayList<Float> lines=new ArrayList<>(300000);
+        final ArrayList<Float> points=new ArrayList<>(180000);
+        final Random rng=new Random(722031);
+        float random(){return rng.nextFloat();}
+        float range(float a,float b){return a+(b-a)*random();}
+        static float[] shell(float lon,float lat,float radius){
+            float q=(float)Math.cos(lat);
+            return new float[]{radius*q*(float)Math.cos(lon),radius*(float)Math.sin(lat),
+                    radius*q*(float)Math.sin(lon)};
         }
-        color(GOLD,alpha);p.setStrokeWidth(sw);c.drawLines(arcLines,0,count,p);
+        static float[] mix(float[] a,float[] b,float t){
+            return new float[]{a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t};
+        }
+        void vertex(ArrayList<Float> list,float[] p,float strength,float layer,float seed,float size){
+            list.add(p[0]);list.add(p[1]);list.add(p[2]);list.add(strength);
+            list.add(layer);list.add(seed);list.add(size);
+        }
+        void point(float[] p,float strength,float layer,float seed,float size){
+            vertex(points,p,strength,layer,seed,size);
+        }
+        void segment(float[] a,float[] b,float strength,float layer,float seed){
+            vertex(lines,a,strength,layer,seed,1);vertex(lines,b,strength,layer,seed,1);
+            // Emit sparse tiny glow points along conductors, rather than a second
+            // expensive full-screen blur or software renderer.
+            float dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
+            int samples=Math.min(9,Math.max(1,(int)(Math.sqrt(dx*dx+dy*dy+dz*dz)*95)));
+            for(int i=0;i<samples;i++){
+                float u=(i+.5f)/samples;
+                point(mix(a,b,u),strength*.52f,layer,seed,range(3.0f,5.6f));
+            }
+            if(random()<.38f)point(a,strength,layer,seed,range(5.5f,11.0f));
+            if(random()<.055f)point(a,strength*.52f,layer,seed,range(15,27));
+        }
+        void angularTrace(float lon,float lat,float radius,float strength,float layer){
+            float seed=range(0,20);float[] q=shell(lon,lat,radius);
+            float dir=random()>.5f?1f:-1f;
+            int n=3+rng.nextInt(8);
+            for(int j=0;j<n;j++){
+                if(j%2==0)lon+=dir*range(.024f,.14f);
+                else lat=Math.max(-1.38f,Math.min(1.38f,lat+range(-.16f,.16f)));
+                float[] next=shell(lon,lat,radius);
+                segment(q,next,strength*range(.55f,1f),layer,seed);
+                q=next;
+                if(random()<.15f)point(q,strength,layer,seed,range(5,10));
+            }
+        }
+        void arc(float rad,float tilt,float yaw,float start,float length,float layer,float strength,int count){
+            float ct=(float)Math.cos(tilt),st=(float)Math.sin(tilt);
+            float cy=(float)Math.cos(yaw),sy=(float)Math.sin(yaw);
+            float[] prev=null;float seed=range(0,20);
+            for(int j=0;j<=count;j++){
+                float a=start+length*j/count;
+                float x=(float)Math.cos(a)*rad,z=(float)Math.sin(a)*rad;
+                float[] p={x*cy+z*ct*sy,z*st,-x*sy+z*ct*cy};
+                if(prev!=null)segment(prev,p,strength*range(.62f,1f),layer,seed);
+                prev=p;
+            }
+        }
+        Geometry(){
+            // Uneven longitude/latitude districts; interlocking circuit channels.
+            for(int i=0;i<460;i++){
+                float lon=range(0,6.283185f),lat=(float)Math.asin(range(-.98f,.98f));
+                float area=(float)(.55+.45*Math.sin(lon*3.0+lat*5.0));
+                if(random()>area*.86f+.12f)continue;
+                angularTrace(lon,lat,range(.86f,1.01f),range(.23f,.94f),0);
+            }
+            // Layered segmented rings, incomplete ribs and rectilinear circuit boards.
+            for(int i=0;i<52;i++){
+                float tilt=range(.12f,2.95f),yaw=range(0,6.28f);
+                arc(range(.81f,1.035f),tilt,yaw,range(0,6.28f),range(.22f,1.75f),0,
+                        range(.26f,.71f),12+rng.nextInt(36));
+            }
+            for(int i=0;i<180;i++){
+                float lon=range(0,6.283185f),lat=range(-1.25f,1.25f);
+                float r=range(.78f,1.0f), seed=range(0,20);
+                float[] a=shell(lon,lat,r),b=shell(lon,lat,r-range(.06f,.24f));
+                segment(a,b,range(.18f,.65f),0,seed);
+                if(random()<.5f)point(a,range(.55f,.96f),0,seed,range(5,10));
+            }
+            for(int i=0;i<170;i++){
+                float r=range(.42f,.76f);angularTrace(range(0,6.28f),range(-1.35f,1.35f),
+                        r,range(.18f,.70f),1);
+            }
+            for(int i=0;i<33;i++){
+                float rad=range(.37f,.74f);
+                arc(rad,range(.05f,2.9f),range(0,6.28f),range(0,6.28f),
+                        range(.65f,3.25f),1,range(.44f,.83f),28);
+            }
+            // Thin bright concentric bands and a small active inner core.
+            for(int i=0;i<32;i++){
+                float rad=range(.09f,.32f);
+                arc(rad,range(.05f,3.1f),range(0,6.28f),range(0,6.28f),range(1.2f,4.7f),
+                        2,range(.55f,.97f),24);
+            }
+            for(int i=0;i<340;i++){
+                float[] p=shell(range(0,6.28f),(float)Math.asin(range(-1,1)),range(.02f,.19f));
+                point(p,range(.4f,.95f),2,range(0,20),range(3.0f,11));
+            }
+            for(int i=0;i<24;i++){
+                float[] p=shell(range(0,6.28f),range(-1.5f,1.5f),range(.015f,.088f));
+                point(p,range(.16f,.38f),2,range(0,20),range(16,45));
+            }
+            // Sparse sparks outside the main contour, never UI markings.
+            for(int i=0;i<110;i++){
+                float[] p=shell(range(0,6.28f),range(-1.4f,1.4f),range(1.01f,1.07f));
+                point(p,range(.12f,.44f),0,range(0,20),range(1.4f,4));
+            }
+        }
+        static FloatBuffer buffer(ArrayList<Float> a){
+            FloatBuffer out=ByteBuffer.allocateDirect(a.size()*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+            for(float f:a)out.put(f);
+            out.flip();return out;
+        }
     }
-    private void ensureBackground(float w,float h,float k,float cx,float cy,float rad){
-        if(background!=null&&bgWidth==(int)w&&bgHeight==(int)h)return;
-        if(background!=null)background.recycle();
-        bgWidth=(int)w;bgHeight=(int)h;
-        float scale=Math.min(1f,720f/w);
-        background=Bitmap.createBitmap(Math.max(1,(int)(w*scale)),Math.max(1,(int)(h*scale)),Bitmap.Config.ARGB_8888);
-        Canvas c=new Canvas(background);c.scale(scale,scale);
-        c.drawColor(Color.rgb(4,7,10));glow(c,cx,cy,rad*2.0f,0x263D1908,0x132A1104);
-        for(float x=18*k;x<w;x+=26*k)line(c,x,98*k,x,h-106*k,15,.55f*k);
-        for(float y=99*k;y<h-99*k;y+=26*k)line(c,18*k,y,w-18*k,y,15,.55f*k);
-        float m=20*k, top=30*k;
-        line(c,m,top,m+39*k,top,160,1.3f*k);line(c,m,top,m,top+21*k,160,1.3f*k);
-        line(c,w-m-39*k,top,w-m,top,160,1.3f*k);line(c,w-m,top,w-m,top+21*k,160,1.3f*k);
-        text(c,"Г Е Н Р И",m+5*k,top+31*k,19*k,235,true,Paint.Align.LEFT);
-        text(c,"01  /  LOCAL",w-m,top+21*k,10*k,150,false,Paint.Align.RIGHT);
-        text(c,"ГОЛОСОВОЙ ИНТЕРФЕЙС",m+5*k,top+49*k,9*k,145,false,Paint.Align.LEFT);
-        line(c,m,top+62*k,w-m,top+62*k,60,.75f*k);
-        color(GOLD,210);c.drawCircle(w-m-3*k,top+48*k,2.4f*k,p);
-        glow(c,cx,cy,rad*1.28f,0x32FF7800,0x11FF7800);
-        for(int i=0;i<4;i++){float r=rad*(1.12f+i*.105f);color(GOLD,34-i*4);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.65f*k);c.drawCircle(cx,cy,r,p);}
-        p.setStyle(Paint.Style.FILL);
-        if(coreGlow==null)coreGlow=radialTexture(0x9EFFAA25,0x35FF6800);
-        if(smallGlow==null)smallGlow=radialTexture(0xFFFFDEA0,0x77FF9200);
+    private final class SphereRenderer implements Renderer {
+        int lineProgram,pointProgram;
+        int lineVbo,pointVbo;
+        int lineCount,pointCount;
+        int w,h; long prev,reportStart; int frames;
+        float phase=0,drive=0,t=0;
+        @Override public void onSurfaceCreated(GL10 unused,EGLConfig config){
+            GLES20.glClearColor(0,0,0,1);
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+            GLES20.glEnable(GLES20.GL_BLEND);
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE);
+            lineProgram=program(VERTEX,LINE_FRAGMENT);
+            pointProgram=program(VERTEX,POINT_FRAGMENT);
+            Geometry g=new Geometry();
+            lineCount=g.lines.size()/7;pointCount=g.points.size()/7;
+            int[] buffers=new int[2];GLES20.glGenBuffers(2,buffers,0);
+            lineVbo=buffers[0];pointVbo=buffers[1];
+            upload(lineVbo,Geometry.buffer(g.lines));
+            upload(pointVbo,Geometry.buffer(g.points));
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
+            prev=reportStart=SystemClock.uptimeMillis();frames=0;
+        }
+        @Override public void onSurfaceChanged(GL10 unused,int width,int height){
+            w=width;h=height;
+            GLES20.glViewport(0,0,width,height);
+        }
+        @Override public void onDrawFrame(GL10 unused){
+            if(w<=0||h<=0)return;
+            long now=SystemClock.uptimeMillis();
+            float dt=Math.min(.10f,Math.max(0,(now-prev)*.001f));prev=now;t+=dt;
+            String m=mode;float base=m.equals("SPEAK")?.26f:m.equals("LISTEN")?.13f:0f;
+            float target=Math.max(base,level*(m.equals("IDLE")?.25f:1f));
+            drive+=(target-drive)*(1f-(float)Math.exp(-dt*8f));
+            phase+=dt*(1.0f+drive*1.35f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            float aspect=(float)w/h;
+            float scale=.82f/Math.max(1f,aspect);
+            GLES20.glLineWidth(1f);
+            draw(lineProgram,lineVbo,lineCount,GLES20.GL_LINES,aspect,scale);
+            draw(pointProgram,pointVbo,pointCount,GLES20.GL_POINTS,aspect,scale);
+            frames++;
+            if(now-reportStart>=3000){
+                android.util.Log.i("HenryRender",String.format(java.util.Locale.US,"HENRY_GPU_FPS=%.1f frames=%d",(frames*1000f)/(now-reportStart),frames));
+                frames=0;reportStart=now;
+            }
+        }
+        void upload(int vbo,FloatBuffer data){
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vbo);
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER,data.remaining()*4,data,GLES20.GL_STATIC_DRAW);
+        }
+        void draw(int prog,int vbo,int count,int topology,float aspect,float scale){
+            GLES20.glUseProgram(prog);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(prog,"uTime"),t);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(prog,"uPhase"),phase);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(prog,"uDrive"),drive);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(prog,"uAspect"),aspect);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(prog,"uScale"),scale);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(prog,"uPointScale"),Math.max(.7f,Math.min(w,h)/720f));
+            int pos=GLES20.glGetAttribLocation(prog,"aPos"),data=GLES20.glGetAttribLocation(prog,"aData");
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vbo);
+            GLES20.glVertexAttribPointer(pos,3,GLES20.GL_FLOAT,false,28,0);
+            GLES20.glVertexAttribPointer(data,4,GLES20.GL_FLOAT,false,28,12);
+            GLES20.glEnableVertexAttribArray(pos);GLES20.glEnableVertexAttribArray(data);
+            GLES20.glDrawArrays(topology,0,count);
+            GLES20.glDisableVertexAttribArray(pos);GLES20.glDisableVertexAttribArray(data);GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
+        }
     }
-    @Override protected void onDraw(Canvas c) {
-        super.onDraw(c);float w=getWidth(),h=getHeight();if(w<1||h<1)return;
-        long now=SystemClock.uptimeMillis();float dt=Math.min(.05f,Math.max(0f,(now-lastFrame)*.001f));lastFrame=now;
-        float k=Math.min(w/420f,h/780f), t=(now-start)*.001f;
-        float drive=level;
-        if(mode.equals("SPEAK"))drive=Math.max(drive,.16f);
-        float ease=1f-(float)Math.exp(-dt*9f);smoothed+=(drive-smoothed)*ease;phase+=dt*(1.08f+smoothed*2.1f);
-        float cx=w*.5f,cy=h*.455f,rad=Math.min(w*.345f,h*.225f);
-        ensureBackground(w,h,k,cx,cy,rad);
-        bitmapDest.set(0,0,w,h);c.drawBitmap(background,null,bitmapDest,bitmapPaint);
-        float m=20*k;
-        int nMinor=0,nMajor=0;
-        for(int i=0;i<144;i++){double a=i*Math.PI/72+phase*.025;float s=rad*1.42f, e=s+(i%6==0?7:2.7f)*k;
-            float ax=(float)Math.cos(a),ay=(float)Math.sin(a);float[] dst=i%6==0?tickMajor:tickMinor;
-            int n=i%6==0?nMajor:nMinor;dst[n++]=cx+ax*s;dst[n++]=cy+ay*s;dst[n++]=cx+ax*e;dst[n++]=cy+ay*e;
-            if(i%6==0)nMajor=n;else nMinor=n;
-        }
-        color(GOLD,42);p.setStrokeWidth(.65f*k);c.drawLines(tickMinor,0,nMinor,p);
-        color(GOLD,120);p.setStrokeWidth(1.1f*k);c.drawLines(tickMajor,0,nMajor,p);
-        for(int i=0;i<7;i++){float r=rad*(1.17f+i*.038f);color(GOLD,145-i*13);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth((i==0?2.0f:.8f)*k);float st=(i*67f+t*(i%2==0?5:-4))%360;c.drawArc(cx-r,cy-r,cx+r,cy+r,st,34+i*3,false,p);}
-        p.setStyle(Paint.Style.FILL);
-        float a=t*.22f,b=.37f+.16f*(float)Math.sin(t*.19f),rr=rad*(1f+smoothed*.035f);
-        // geodesic-looking mesh: sparse fragmented meridians, data tracks
-        for(int i=0;i<12;i++){
-            float tilt=(float)(i*Math.PI/12);
-            orbital(c,cx,cy,rr,a,b,tilt,.98f,i*.33f,i*.33f+2.6f,33, .85f*k);
-            orbital(c,cx,cy,rr,a+.2f,b,tilt,1.02f,i*.64f,i*.64f+.37f,118,(.8f+smoothed*.5f)*k);
-        }
-        float ca=(float)Math.cos(a),sa=(float)Math.sin(a),cb=(float)Math.cos(b),sb=(float)Math.sin(b);
-        for(int i=0;i<stars.length;i++){project(stars[i][0],stars[i][1],stars[i][2],ca,sa,cb,sb,projected[i],cx,cy,rr);}
-        java.util.Arrays.fill(batchSizes,0);int links=0;
-        for(int i=0;i<stars.length;i++){
-            float[] q=projected[i];float f=(q[2]+1f)*.5f;float flick=.55f+.45f*(float)Math.sin(t*(.7f+stars[i][3]*.35f)+stars[i][4]);
-            int alpha=(int)(45+f*145+flick*50+smoothed*30);
-            int depth=Math.min(3,Math.max(0,alpha/64));int size=Math.min(2,(int)(stars[i][3]));
-            int batch=size*4+depth,n=batchSizes[batch];float[] points=particleBatches[batch];points[n++]=q[0];points[n++]=q[1];batchSizes[batch]=n;
-            if(i%5==0){float[] z=projected[(i+7)%stars.length];float dx=q[0]-z[0],dy=q[1]-z[1];
-                if(dx*dx+dy*dy<rr*rr*.22f){linkLines[links++]=q[0];linkLines[links++]=q[1];linkLines[links++]=z[0];linkLines[links++]=z[1];}}
-        }
-        color(GOLD,65);p.setStrokeWidth(.65f*k);if(links>0)c.drawLines(linkLines,0,links,p);
-        p.setStrokeCap(Paint.Cap.ROUND);
-        for(int batch=0;batch<12;batch++)if(batchSizes[batch]>0){
-            int d=batch%4, sz=batch/4;color(d==3?HOT:GOLD,70+d*55);p.setStrokeWidth((1.1f+sz*.9f+d*.19f)*k);
-            c.drawPoints(particleBatches[batch],0,batchSizes[batch],p);
-        }
-        p.setStrokeCap(Paint.Cap.BUTT);
-        // inner nucleus, luminous independently rotating paths.
-        textureGlow(c,coreGlow,cx,cy,rad*.53f);
-        for(int i=0;i<9;i++){
-            float r0=.22f+i*.051f;orbital(c,cx,cy,rr,-a*1.8f+i*.08f,b+.3f,(float)(i*.84),r0,phase+i*.5f,phase+i*.5f+4.0f,135+i*10,(.85f+smoothed*.9f)*k);
-        }
-        textureGlow(c,smallGlow,cx,cy,rad*.18f*(1+smoothed*.25f));
-        color(HOT,230);c.drawCircle(cx,cy,2.6f*k,p);
-        // scanning bands and callouts
-        float scan=cy+(float)Math.sin(t*.5f)*rad*.78f;line(c,cx-rad*1.13f,scan,cx+rad*1.13f,scan,35,.9f*k);
-        float labelY=cy-rad*1.28f;
-        text(c,"CORE  /  001",m+3*k,labelY,8*k,105,false,Paint.Align.LEFT);
-        text(c,"OFFLINE",w-m,labelY,9*k,165,false,Paint.Align.RIGHT);
-        // state and live speech waveform
-        float sy=Math.max(cy+rad*1.6f,h*.74f);
-        float waveY=sy+20*k;float waveW=Math.min(w*.66f,280*k);float step=waveW/wave.length;
-        color(GOLD,110);p.setStrokeWidth(.6f*k);c.drawLine(cx-waveW/2,waveY,cx+waveW/2,waveY,p);
-        for(int i=0;i<wave.length;i++){
-            float shape=(float)Math.sin(Math.PI*(i+.5)/wave.length);float v=(.2f+.8f*(float)Math.abs(Math.sin(i*.72f+t*4.8f)));
-            float target=(1.5f+smoothed*33f*v*shape)*k;wave[i]+=(target-wave[i])*(1f-(float)Math.exp(-dt*12f));
-            int j=i*4;waveLines[j]=cx-waveW/2+i*step;waveLines[j+1]=waveY-wave[i];waveLines[j+2]=waveLines[j];waveLines[j+3]=waveY+wave[i];
-        }
-        color(GOLD,(int)(65+smoothed*155));p.setStrokeWidth(1.25f*k);c.drawLines(waveLines,p);
-        fitText(c,status,cx,sy-7*k,20*k,w-50*k,244,true);
-        // two-line transcript with proper wrapping
-        p.setTextSize(13*k);p.setTypeface(light);
-        String[] ws=subtitle.split(" ");String l1="",l2="";
-        for(String word:ws){String candidate=l1.isEmpty()?word:l1+" "+word;if(l2.isEmpty()&&p.measureText(candidate)<w-54*k)l1=candidate;else l2=l2.isEmpty()?word:l2+" "+word;}
-        fitText(c,l1,cx,sy+53*k,13*k,w-44*k,180,false);
-        if(!l2.isEmpty())fitText(c,l2,cx,sy+71*k,13*k,w-44*k,145,false);
-        float bottom=h-29*k;line(c,m,bottom-19*k,w-m,bottom-19*k,65, .75f*k);
-        text(c,"ДЕМО  /  БЕЗ ИИ",m,bottom,9*k,130,false,Paint.Align.LEFT);
-        text(c,"МИКРОФОН  •  ЛОКАЛЬНО",w-m,bottom,8*k,130,false,Paint.Align.RIGHT);
-        if(isShown())postInvalidateOnAnimation();
+    private static int shader(int type,String source){
+        int id=GLES20.glCreateShader(type);
+        GLES20.glShaderSource(id,source);GLES20.glCompileShader(id);
+        int[] ok={0};GLES20.glGetShaderiv(id,GLES20.GL_COMPILE_STATUS,ok,0);
+        if(ok[0]==0)throw new IllegalStateException(GLES20.glGetShaderInfoLog(id));
+        return id;
+    }
+    private static int program(String vertex,String fragment){
+        int p=GLES20.glCreateProgram(),v=shader(GLES20.GL_VERTEX_SHADER,vertex),f=shader(GLES20.GL_FRAGMENT_SHADER,fragment);
+        GLES20.glAttachShader(p,v);GLES20.glAttachShader(p,f);GLES20.glLinkProgram(p);
+        int[] ok={0};GLES20.glGetProgramiv(p,GLES20.GL_LINK_STATUS,ok,0);
+        if(ok[0]==0)throw new IllegalStateException(GLES20.glGetProgramInfoLog(p));
+        GLES20.glDeleteShader(v);GLES20.glDeleteShader(f);return p;
     }
 }
