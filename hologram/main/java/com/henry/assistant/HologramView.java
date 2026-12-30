@@ -148,7 +148,7 @@ public final class HologramView extends GLSurfaceView {
         "float cells=0.5+0.5*sin(vUV.x*138.0+vSeed*2.1);"+
         "float current=pow(vWave,5.0);float ink=(0.17+0.83*lanes)*(0.47+0.80*cells)+current*.18;"+
         "float envelope=smoothstep(0.0,0.07,vUV.x)*smoothstep(0.0,0.07,1.0-vUV.x);"+
-        "float intensity=(face*(0.29+ink)+rim*(0.18+0.44*lanes))*envelope;"+
+        "float intensity=(face*(0.32+ink)+rim*(0.19+0.48*lanes))*envelope;"+
         "gl_FragColor=vec4(vColor,vAlpha*intensity);}";
     private static final String COMPOSITE_VERTEX=
         "attribute vec2 aCorner;uniform vec2 uFit,uUVScale;varying highp vec2 vUV;"+
@@ -309,7 +309,7 @@ public final class HologramView extends GLSurfaceView {
         void orbit(float rad,float tilt,float yaw,float off,float start,float extent,float layer,float width,int fragments){
             float cursor=start,unit=extent/fragments;
             for(int i=0;i<fragments;i++){
-                float len=unit*range(.60f,.91f);
+                float len=unit*range(.67f,.93f);
                 float rr=rad+range(-.014f,.014f);
                 tubeArc(rr,tilt,yaw,off,cursor,len,layer,range(.56f,.92f),width*range(.77f,1.15f));
                 if(random()<.66f){
@@ -323,12 +323,15 @@ public final class HologramView extends GLSurfaceView {
         Geometry(){
             // The exterior is a broken gyroscope made of curved luminous
             // channels, with fine circuit detail between its large sectors.
-            orbit(.95f,.64f,.30f,.005f,-.5f,TAU*.87f,0,.048f,5);
-            orbit(.91f,1.30f,1.14f,-.014f,.8f,TAU*.77f,0,.042f,5);
-            orbit(.90f,1.47f,-.59f,-.04f,-.6f,TAU*.55f,3,.034f,4);
-            orbit(.61f,.72f,1.2f,0f,.3f,TAU*.78f,1,.047f,4);
-            orbit(.53f,1.30f,-.22f,0f,-.7f,TAU*.71f,1,.035f,4);
-            orbit(.25f,.54f,.25f,0f,.1f,TAU*.90f,2,.023f,3);
+            // The outer veil preserves the approved silhouette. The stronger
+            // optical channels are compacted into nested layers around the core.
+            orbit(.94f,.64f,.30f,.005f,-.5f,TAU*.77f,0,.026f,5);
+            orbit(.76f,1.30f,1.14f,-.014f,.8f,TAU*.82f,0,.046f,5);
+            orbit(.70f,1.47f,-.59f,-.04f,-.6f,TAU*.66f,3,.041f,4);
+            orbit(.54f,.72f,1.2f,0f,.3f,TAU*.83f,1,.049f,4);
+            orbit(.48f,1.30f,-.22f,0f,-.7f,TAU*.76f,1,.038f,4);
+            orbit(.33f,.92f,.62f,.006f,-.8f,TAU*.67f,1,.028f,3);
+            orbit(.24f,.54f,.25f,0f,.1f,TAU*.90f,2,.023f,3);
             orbit(.16f,1.15f,-.76f,0f,-.2f,TAU*.83f,2,.021f,3);
 
             for(int i=0;i<106;i++){
@@ -360,7 +363,7 @@ public final class HologramView extends GLSurfaceView {
             }
             for(int i=0;i<300;i++){
                 float lon=range(0,TAU),lat=(float)Math.asin(range(-1,1));
-                float r=range(.12f,.88f);
+                float r=range(.12f,.78f);
                 float cloud=.5f+.5f*(float)Math.sin(lon*3.8f+lat*2.4f);
                 point(shell(lon,lat,r),range(.032f,.13f)*(.35f+.65f*cloud),4,range(0,30),range(72,165));
             }

@@ -24,3 +24,10 @@ falls back to native resolution without crashing; report that explicitly if it o
 Do not start release CI until user approves a variant. After approval test on actual emulator
 with both 720x1600 and 2160x3840 displays, assert framebuffer log, no clipping, real mic,
 touch log and render metrics. Measure actual FPS; do not claim 60 device FPS unless measured.
+
+## Latest user-directed compact revision
+User clarified that “denser” means closer to the core rather than adding lines.
+Current source is the compact revision of variant #1. Main radii shifted inward,
+outer .94 veil and dust retain 90.5–92.5% short-side visible coverage (six 4K samples).
+Images Compact-1-4K.png and Compact-4-4K.png show the same 3D model in two phases,
+including manual yaw/pitch. Await user approval before launching release CI.
