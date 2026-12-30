@@ -49,6 +49,9 @@ assert (box[2]-box[0])/2160>.82,f"UHD orb too small: {box}"
 log=(root/"gpu-render.txt").read_text()
 assert "HENRY_INTERNAL_FRAMEBUFFER=2160x3840" in log,"Renderer did not allocate real 4K"
 import re
+touch=(root/"touch-rotation.txt").read_text()
+events=re.findall(r"HENRY_TOUCH_ROTATION yaw=([-0-9.Ee+]+) pitch=([-0-9.Ee+]+)",touch)
+assert any(abs(float(y))>.1 and abs(float(p))>.1 for y,p in events),"Two-axis swipe did not rotate"
 rates=[float(m) for m in re.findall(r"HENRY_GPU_FPS=([0-9.]+)",(root/"gpu-render.txt").read_text())]
 assert rates and min(rates)>0, "Missing GPU render timing"
-print(f"HENRY_RENDER_QA emulator_gpu_fps={median(rates):.1f} samples={len(rates)} changed_pixels={different} thick_pixels={min(thick)} clean_black_background=true internal_4k=true surface_4k=true width_ratio={min(spans):.3f}")
+print(f"HENRY_RENDER_QA emulator_gpu_fps={median(rates):.1f} samples={len(rates)} changed_pixels={different} thick_pixels={min(thick)} clean_black_background=true internal_4k=true surface_4k=true touch_rotation=true width_ratio={min(spans):.3f}")

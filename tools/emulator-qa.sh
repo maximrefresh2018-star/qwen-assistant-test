@@ -26,6 +26,11 @@ for mode in IDLE LISTEN SPEAK; do
   timeout 20 adb exec-out screencap -p > "qa/${mode,,}.png"
   test -s "qa/${mode,,}.png"
   if [[ "$mode" = IDLE ]]; then
+    timeout 20 adb shell input swipe 180 730 540 980 420
+    sleep 1
+    timeout 20 adb logcat -d -s HenryRender > qa/touch-rotation.txt
+    grep -Eq 'HENRY_TOUCH_ROTATION yaw=[^ ]+ pitch=[^ ]+' qa/touch-rotation.txt
+    timeout 20 adb exec-out screencap -p > qa/touch-rotated.png
     sleep 1
     timeout 20 adb exec-out screencap -p > qa/idle_motion.png
   fi

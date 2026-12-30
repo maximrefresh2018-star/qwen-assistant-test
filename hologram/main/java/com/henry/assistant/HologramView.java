@@ -4,6 +4,7 @@ import android.content.Context;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -20,14 +21,42 @@ import javax.microedition.khronos.opengles.GL10;
 public final class HologramView extends GLSurfaceView {
     private volatile String mode="BOOT";
     private volatile float level;
+    private final SphereRenderer renderer;
+    private int pointer=-1;
+    private float lastX,lastY;
+    private long lastTouchTime;
     public HologramView(Context context){
         super(context);
         setEGLContextClientVersion(2);
         setPreserveEGLContextOnPause(true);
-        setRenderer(new SphereRenderer());
+        renderer=new SphereRenderer();
+        setRenderer(renderer);
         setRenderMode(RENDERMODE_CONTINUOUSLY);
         setContentDescription("Генри. Голограмма");
     }
+    @Override public boolean onTouchEvent(MotionEvent event){
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            pointer=event.getPointerId(0);lastX=event.getX();lastY=event.getY();lastTouchTime=event.getEventTime();
+            queueEvent(()->renderer.rotation.begin());return true;
+        }
+        if(action==MotionEvent.ACTION_MOVE&&pointer!=-1){
+            int index=event.findPointerIndex(pointer);if(index<0)return true;
+            float x=event.getX(index),y=event.getY(index);
+            float gain=3.8f/Math.max(1f,Math.min(getWidth(),getHeight()));
+            float dx=(x-lastX)*gain,dy=(y-lastY)*gain,dt=(event.getEventTime()-lastTouchTime)*.001f;
+            lastX=x;lastY=y;lastTouchTime=event.getEventTime();
+            queueEvent(()->renderer.rotation.drag(dx,dy,dt));return true;
+        }
+        if(action==MotionEvent.ACTION_UP||(action==MotionEvent.ACTION_POINTER_UP&&event.getPointerId(event.getActionIndex())==pointer)){
+            boolean stationary=event.getEventTime()-lastTouchTime>120;pointer=-1;queueEvent(()->{if(stationary)renderer.rotation.cancel();else renderer.rotation.end();
+                android.util.Log.i("HenryRender","HENRY_TOUCH_ROTATION yaw="+renderer.rotation.yaw+" pitch="+renderer.rotation.pitch);});
+            if(action==MotionEvent.ACTION_UP)performClick();return true;
+        }
+        if(action==MotionEvent.ACTION_CANCEL){pointer=-1;queueEvent(()->renderer.rotation.cancel());return true;}
+        return true;
+    }
+    @Override public boolean performClick(){super.performClick();return true;}
     void state(String mode,String title,String body){
         this.mode=mode; setContentDescription("Генри. "+title+". "+body);
     }
@@ -37,7 +66,7 @@ public final class HologramView extends GLSurfaceView {
     // All layers are physically projected onto the screen in real time. The
     // rear geometry is intentionally faded, as in volumetric VFX compositing.
     private static final String COMMON =
-        "precision highp float; uniform float uTime,uPhase,uDrive,uAspect,uScale,uPixel,uPointScale;"+
+        "precision highp float; uniform float uTime,uPhase,uDrive,uAspect,uScale,uPixel,uPointScale,uYaw,uPitch;"+
         "mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}"+
         "float shimmer(vec3 p,float seed){return 0.5+0.5*sin(10.0*p.y+7.0*p.x+4.0*p.z-uPhase*4.4+seed*0.52);}"+
         "vec3 orient(vec3 p,float layer,float seed){"+
@@ -48,11 +77,11 @@ public final class HologramView extends GLSurfaceView {
         " float pulse=pow(shimmer(p,seed),4.0);"+
         " float wave=0.012*sin(uTime*2.0+layer)+uDrive*(0.016+0.062*pulse);"+
         " if(layer>2.5)wave+=0.014*sin(uTime*8.0+seed)+uDrive*0.09*pulse;"+
-        " p*=1.0+wave;float r=length(p);float excess=max(0.0,r-0.98);float bounded=min(r,0.98)+0.075*excess/(0.075+excess);return p*(bounded/max(r,0.00001));"+
+        " p*=1.0+wave;p.xz=rot(uYaw)*p.xz;p.yz=rot(uPitch)*p.yz;float r=length(p);float excess=max(0.0,r-0.98);float bounded=min(r,0.98)+0.047*excess/(0.047+excess);return p*(bounded/max(r,0.00001));"+
         "}"+
         "vec2 screen(vec3 p){return p.xy*(4.4/(4.4-p.z))*uScale;}"+
         "float brightness(vec3 p,float strength,float seed,float layer){"+
-        "float depth=0.13+0.87*smoothstep(-0.70,0.48,p.z);"+
+        "float depth=0.05+0.95*smoothstep(-0.54,0.49,p.z);"+
         "if(layer>1.5&&layer<2.5)depth=max(depth,0.72);"+
         "float pulse=pow(shimmer(p,seed),5.0);"+
         "float flick=0.80+0.20*sin(uTime*(2.0+0.23*mod(seed,5.0))+seed*4.2);"+
@@ -71,8 +100,8 @@ public final class HologramView extends GLSurfaceView {
         "vec2 s=screen(p),e=screen(q),d=e-s;vec2 n=vec2(-d.y,d.x)/max(0.00002,length(d));"+
         "vec3 world=mix(p,q,aCorner.y);"+
         "float pulse=pow(shimmer(world,seed),4.0);"+
-        "float width=aData.w*uPointScale*(0.58+0.26*pulse+uDrive*0.16);"+
-        "float fringe=min(uPixel*width,0.042/max(1.0,uAspect));vec2 xy=mix(s,e,aCorner.y)+n*aCorner.x*fringe;"+
+        "float thick=mix(2.6,5.0,smoothstep(6.0,12.0,aData.w));if(layer==2.0)thick=min(thick,2.4);float width=aData.w*uPointScale*thick*(0.58+0.26*pulse+uDrive*0.16);"+
+        "vec2 center=mix(s,e,aCorner.y);float fit=max(1.0,uAspect);float fringe=min(uPixel*width,min(0.145,max(0.012,0.972-length(center)*fit))/fit);vec2 xy=center+n*aCorner.x*fringe;"+
         "gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
         "vCross=aCorner.x;vPulse=pulse;vAlong=aCorner.y;"+
         "vColor=tint(aData.x*0.68+pulse*0.34+uDrive*0.22,layer);"+
@@ -81,9 +110,9 @@ public final class HologramView extends GLSurfaceView {
     private static final String RIBBON_FRAGMENT=
         "precision mediump float; uniform float uDetail; varying vec3 vColor; varying float vAlpha,vCross,vPulse,vAlong;"+
         "void main(){float d=abs(vCross);"+
-        "float core=1.0-smoothstep(0.29,0.61,d);float glow=exp(-d*d*2.7)*0.45;"+
-        "float endGlow=0.76+0.24*smoothstep(0.0,0.18,min(vAlong,1.0-vAlong));float shape=(core*0.94+glow)*(1.0-smoothstep(0.73,1.0,d))*endGlow;"+
-        "float filament=1.0-smoothstep(0.045,0.135,abs(d-0.34));float channels=0.5+0.5*cos(vAlong*37.699);float detail=1.0+uDetail*(0.14*filament*channels-0.055*(1.0-channels));gl_FragColor=vec4(vColor,vAlpha*shape*detail);}";
+        "float core=1.0-smoothstep(0.36,0.61,d);float glow=exp(-d*d*3.6)*0.25;"+
+        "float endGlow=0.64+0.36*smoothstep(0.0,0.18,min(vAlong,1.0-vAlong));float shape=(core*0.89+glow)*(1.0-smoothstep(0.73,1.0,d))*endGlow;"+
+        "float filament=1.0-smoothstep(0.045,0.135,abs(d-0.34));float channels=0.5+0.5*cos(vAlong*37.699);float detail=1.0+uDetail*(0.25*filament*channels-0.075*(1.0-channels));gl_FragColor=vec4(vColor,vAlpha*shape*detail);}";
     // Each spark is now an independent camera-facing six-vertex mesh.
     // The full-resolution shader resolves its core, halo and diffraction;
     // unlike GL_POINTS, these billboards have no hardware point-size ceiling.
@@ -180,18 +209,18 @@ public final class HologramView extends GLSurfaceView {
                 float gap=(float)(Math.sin(i*.21+tilt*7f)+.55*Math.sin(i*.47+yaw*2f));
                 if(gap<-.63f||random()<.075f+.12f*(1-field))continue;
                 float r=radius+range(-.021f,.02f)+(float)Math.sin(i*.31+tilt)*.013f;
-                float seed=range(0,30),strength=range(.34f,.78f);
+                float seed=range(0,30),strength=range(.35f,.72f);
                 float a0=a+step*range(.015f,.075f),a1=a+step*range(.76f,.99f);
                 // Solid-looking luminous blocks, not continuous thin wire.
                 segment(ring(a0,r,tilt,yaw,offset),ring(a1,r,tilt,yaw,offset),strength,layer,seed,range(10f,16f));
-                if(random()<.33f){
+                if(random()<.12f){
                     float rr=r-res*1.7f;
                     segment(ring(a0,rr,tilt,yaw,offset),ring(a1,rr,tilt,yaw,offset),strength*.64f,layer,seed,range(6.5f,10f));
                     segment(ring(a0,r,tilt,yaw,offset),ring(a0,rr,tilt,yaw,offset),strength*.68f,layer,seed,range(6f,10f));
                 }
                 // During speech these little banks look like a curved equalizer.
-                if(random()<.45f){
-                    float rr=r+range(.025f,.095f)*(.45f+field);
+                if(random()<.24f){
+                    float rr=r+range(.026f,.061f)*(.45f+field);
                     segment(ring(a,r,tilt,yaw,offset),ring(a,rr,tilt,yaw,offset),strength*.72f,layer,seed,range(5.5f,9f));
                     if(random()<.24f)point(ring(a,rr,tilt,yaw,offset),strength,layer,seed,range(7,15));
                 }
@@ -224,51 +253,51 @@ public final class HologramView extends GLSurfaceView {
         Geometry(){
             // The outer shell is intentionally incomplete and denser around
             // the swept bands. Empty sectors and recessed layers create depth.
-            for(int i=0;i<128;i++){
+            for(int i=0;i<34;i++){
                 float lon=range(0,TAU),lat=(float)Math.asin(range(-.97f,.97f));
                 float area=(float)(.42+.5*Math.sin(lon*2.7+lat*3.6));
                 if(random()>Math.max(.22f,area))continue;
-                circuit(lon,lat,range(.86f,1.0f),range(.25f,.76f),0,2+rng.nextInt(4));
+                circuit(lon,lat,range(.86f,1.0f),range(.25f,.76f),0,2+rng.nextInt(2));
             }
-            for(int i=0;i<23;i++){
+            for(int i=0;i<10;i++){
                 float lon=range(0,TAU),lat=range(-1.28f,1.28f);
                 dataPatch(lon,lat,range(.86f,1.002f),i%5==0?3:0,2+rng.nextInt(3),3+rng.nextInt(4));
             }
             // Large plated arcs are the visual anchor, tilted as an orrery.
-            platter(1.00f,.62f,.30f,.015f,-.5f,TAU*.86f,0,91);
-            platter(.95f,1.18f,1.32f,-.012f,.85f,TAU*.74f,0,68);
-            platter(.91f,1.43f,-.42f,-.05f,-.75f,TAU*.58f,3,46);
+            platter(1.00f,.62f,.30f,.015f,-.5f,TAU*.86f,0,34);
+            platter(.95f,1.18f,1.32f,-.012f,.85f,TAU*.74f,0,27);
+            platter(.91f,1.43f,-.42f,-.05f,-.75f,TAU*.58f,3,20);
             // Additional fragmented, luminous boundary tracks on the outer
             // disk, kept uneven to retain the cinematic asymmetric silhouette.
             arc(.99f,.61f,.30f,.014f,-.6f,TAU*.43f,0,.85f,18f,46);
             arc(.96f,.61f,.30f,.014f,2.4f,TAU*.30f,0,.70f,14f,36);
             arc(.93f,1.18f,1.32f,-.012f,.75f,TAU*.40f,0,.76f,13f,40);
             // Bronze outer ribs and parallel segmented boundaries.
-            for(int i=0;i<5;i++){
+            for(int i=0;i<2;i++){
                 float tilt=range(.18f,2.7f),yaw=range(0,TAU),r=range(.85f,1.03f),a=range(0,TAU);
                 arc(r,tilt,yaw,range(-.025f,.025f),a,range(.25f,1.42f),0,range(.18f,.50f),range(6.5f,10.8f),10+rng.nextInt(16));
             }
-            for(int i=0;i<19;i++){
+            for(int i=0;i<8;i++){
                 float lo=range(0,TAU),la=range(-1.27f,1.27f),r=range(.88f,1.0f),seed=range(0,30);
                 segment(shell(lo,la,r),shell(lo,la,r-range(.06f,.20f)),range(.16f,.44f),0,seed,range(5.5f,8.0f));
             }
 
             // Smaller suspended computing shell, broad amber gyroscopic arcs,
             // clearly separated from the exterior by a darker radial gap.
-            platter(.63f,.73f,1.2f,.0f,.3f,TAU*.76f,1,52);
-            platter(.55f,1.26f,-.22f,.01f,-.65f,TAU*.66f,1,44);
+            platter(.63f,.73f,1.2f,.0f,.3f,TAU*.76f,1,21);
+            platter(.55f,1.26f,-.22f,.01f,-.65f,TAU*.66f,1,18);
             arc(.67f,.55f,-.65f,0,-.8f,TAU*.70f,1,.85f,21f,41);
             arc(.59f,1.22f,.2f,0,.4f,TAU*.62f,1,.94f,19f,34);
-            for(int i=0;i<21;i++)circuit(range(0,TAU),range(-1.2f,1.2f),range(.34f,.65f),
+            for(int i=0;i<8;i++)circuit(range(0,TAU),range(-1.2f,1.2f),range(.34f,.65f),
                     range(.17f,.49f),1,2+rng.nextInt(3));
-            for(int i=0;i<5;i++)arc(range(.25f,.53f),range(.0f,2.8f),range(0,TAU),0,range(0,TAU),range(.45f,2.0f),
+            for(int i=0;i<2;i++)arc(range(.25f,.53f),range(.0f,2.8f),range(0,TAU),0,range(0,TAU),range(.45f,2.0f),
                     1,range(.24f,.56f),range(5.5f,8.0f),24);
 
-            for(int i=0;i<5;i++)dataPatch(range(0,TAU),range(-1.15f,1.15f),range(.35f,.60f),1,3+rng.nextInt(3),4+rng.nextInt(5));
+            for(int i=0;i<2;i++)dataPatch(range(0,TAU),range(-1.15f,1.15f),range(.35f,.60f),1,3+rng.nextInt(3),4+rng.nextInt(5));
             // Bright central processor. Separate nested moving rings and
             // small data chips, not a featureless white disc.
-            platter(.24f,.48f,.25f,0,0,TAU*.94f,2,30);
-            platter(.18f,1.16f,-.38f,0,-.5f,TAU*.85f,2,24);
+            platter(.24f,.48f,.25f,0,0,TAU*.94f,2,14);
+            platter(.18f,1.16f,-.38f,0,-.5f,TAU*.85f,2,11);
             arc(.28f,.65f,1.0f,0,.2f,4.5f,2,.92f,14.5f,32);
             arc(.16f,.35f,-.75f,0,.3f,5.1f,2,.98f,13.4f,27);
             for(int i=0;i<38;i++){
@@ -297,6 +326,7 @@ public final class HologramView extends GLSurfaceView {
         int drawW,drawH;
         long prev,reportStart; int frames;
         float phase=0,drive=0,t=0;
+        final HologramRotation rotation=new HologramRotation();
         @Override public void onSurfaceCreated(GL10 unused,EGLConfig config){
             GLES20.glClearColor(0,0,0,1);
             GLES20.glDisable(GLES20.GL_DEPTH_TEST);
@@ -324,13 +354,13 @@ public final class HologramView extends GLSurfaceView {
             float base=m.equals("SPEAK")?.34f:m.equals("LISTEN")?.22f:0f;
             float target=Math.max(base,level*(m.equals("IDLE")?.25f:1f));
             drive+=(target-drive)*(1f-(float)Math.exp(-dt*11f));
-            phase+=dt*(1.0f+drive*1.65f);
+            phase+=dt*(1.0f+drive*1.65f);rotation.step(dt);
             drawW=fourK?FRAME_W:w;drawH=fourK?FRAME_H:h;
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,fourK?frameBuffer:0);
             GLES20.glViewport(0,0,drawW,drawH);
             GLES20.glEnable(GLES20.GL_BLEND);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-            float aspect=(float)drawW/drawH,scale=.87f/Math.max(1f,aspect);
+            float aspect=(float)drawW/drawH,scale=.89f/Math.max(1f,aspect);
             draw(ribbonProgram,ribbonVbo,ribbonCount,true,aspect,scale);
             draw(pointProgram,pointVbo,pointCount,false,aspect,scale);
             if(fourK)present4K();
@@ -412,6 +442,7 @@ public final class HologramView extends GLSurfaceView {
             val(prog,"uTime",t);val(prog,"uPhase",phase);val(prog,"uDrive",drive);val(prog,"uAspect",aspect);
             val(prog,"uScale",scale);val(prog,"uPixel",2f/drawW);
             val(prog,"uPointScale",Math.max(.67f,Math.min(drawW,drawH)/720f));
+            val(prog,"uYaw",rotation.yaw);val(prog,"uPitch",rotation.pitch);
             val(prog,"uDetail",Math.min(1f,Math.max(0f,(Math.min(drawW,drawH)-720f)/900f)));
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vbo);
             int stride=ribbon?48:36;
