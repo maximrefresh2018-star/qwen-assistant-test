@@ -36,6 +36,15 @@ sleep 5
 timeout 20 adb logcat -d -s HenryRender > qa/gpu-render.txt
 timeout 20 adb shell dumpsys gfxinfo "$pkg" framestats > qa/framestats.txt
 timeout 20 adb shell am force-stop "$pkg"
+# Test the same live renderer on a true 2160x3840 Android display.
+# Keep low-resolution speed samples separate from the UHD screenshot.
+timeout 20 adb shell wm size 2160x3840
+timeout 45 adb shell am start -W -n "$pkg/.MainActivity" --ez qa_preview true --es qa_state SPEAK | tee qa/start-uhd.txt
+grep -q 'Status: ok' qa/start-uhd.txt
+sleep 5
+timeout 30 adb exec-out screencap -p > qa/uhd.png
+timeout 20 adb shell am force-stop "$pkg"
+timeout 20 adb shell wm size 720x1600
 render_ok=true
 python3 tools/check-render.py | tee qa/render-metrics.txt || render_ok=false
 # Native model load on Android and real PCM decode, without any UI-idle wait.

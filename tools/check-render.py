@@ -1,5 +1,5 @@
 """Check actual ADB screenshots and capture timing from renderer framestats."""
-import csv
+import csv, sys
 from pathlib import Path
 from PIL import Image, ImageChops, ImageFilter
 from statistics import median
@@ -30,7 +30,25 @@ for im in images:
     mask.putdata([255 if r>110 and g>38 and r>g*1.1 else 0 for r,g,b in im.getdata()])
     thick.append(sum(v>0 for v in mask.filter(ImageFilter.MinFilter(5)).getdata()))
 assert min(thick)>w*h*.0018,f"Too few broad luminous regions: {thick}"
+# Full circle: every image must have black margins on all sides and
+# the luminous sphere spans the major part of the narrow display dimension.
+spans=[]
+for im in images:
+    bbox=im.getchannel("R").point(lambda x: 255 if x>16 else 0).getbbox()
+    assert bbox is not None
+    x0,y0,x1,y1=bbox
+    margin=int(min(w,h)*.01)
+    assert x0>=margin and y0>=margin and x1<=w-margin and y1<=h-margin, f"Clipped orb: {bbox}"
+    spans.append((x1-x0)/w)
+assert min(spans)>.82,f"Orb too small: {spans}"
+hi=Image.open(root/"uhd.png").convert("RGB")
+assert hi.size==(2160,3840),f"Unexpected native UHD test surface {hi.size}"
+box=hi.getchannel("R").point(lambda x:255 if x>16 else 0).getbbox()
+assert box and box[0]>=21 and box[2]<=2139 and box[1]>=21 and box[3]<=3819,f"UHD orb clipped: {box}"
+assert (box[2]-box[0])/2160>.82,f"UHD orb too small: {box}"
+log=(root/"gpu-render.txt").read_text()
+assert "HENRY_INTERNAL_FRAMEBUFFER=2160x3840" in log,"Renderer did not allocate real 4K"
 import re
 rates=[float(m) for m in re.findall(r"HENRY_GPU_FPS=([0-9.]+)",(root/"gpu-render.txt").read_text())]
 assert rates and min(rates)>0, "Missing GPU render timing"
-print(f"HENRY_RENDER_QA emulator_gpu_fps={median(rates):.1f} samples={len(rates)} changed_pixels={different} thick_pixels={min(thick)} clean_black_background=true")
+print(f"HENRY_RENDER_QA emulator_gpu_fps={median(rates):.1f} samples={len(rates)} changed_pixels={different} thick_pixels={min(thick)} clean_black_background=true internal_4k=true surface_4k=true width_ratio={min(spans):.3f}")

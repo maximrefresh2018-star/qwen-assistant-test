@@ -48,7 +48,7 @@ public final class HologramView extends GLSurfaceView {
         " float pulse=pow(shimmer(p,seed),4.0);"+
         " float wave=0.012*sin(uTime*2.0+layer)+uDrive*(0.016+0.062*pulse);"+
         " if(layer>2.5)wave+=0.014*sin(uTime*8.0+seed)+uDrive*0.09*pulse;"+
-        " return p*(1.0+wave);"+
+        " p*=1.0+wave;float r=length(p);float excess=max(0.0,r-0.98);float bounded=min(r,0.98)+0.075*excess/(0.075+excess);return p*(bounded/max(r,0.00001));"+
         "}"+
         "vec2 screen(vec3 p){return p.xy*(4.4/(4.4-p.z))*uScale;}"+
         "float brightness(vec3 p,float strength,float seed,float layer){"+
@@ -72,30 +72,41 @@ public final class HologramView extends GLSurfaceView {
         "vec3 world=mix(p,q,aCorner.y);"+
         "float pulse=pow(shimmer(world,seed),4.0);"+
         "float width=aData.w*uPointScale*(0.58+0.26*pulse+uDrive*0.16);"+
-        "vec2 xy=mix(s,e,aCorner.y)+n*aCorner.x*uPixel*width;"+
+        "float fringe=min(uPixel*width,0.042/max(1.0,uAspect));vec2 xy=mix(s,e,aCorner.y)+n*aCorner.x*fringe;"+
         "gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
         "vCross=aCorner.x;vPulse=pulse;vAlong=aCorner.y;"+
         "vColor=tint(aData.x*0.68+pulse*0.34+uDrive*0.22,layer);"+
         "vAlpha=brightness(world,aData.x,seed,layer);"+
         "}";
     private static final String RIBBON_FRAGMENT=
-        "precision mediump float; varying vec3 vColor; varying float vAlpha,vCross,vPulse,vAlong;"+
+        "precision mediump float; uniform float uDetail; varying vec3 vColor; varying float vAlpha,vCross,vPulse,vAlong;"+
         "void main(){float d=abs(vCross);"+
         "float core=1.0-smoothstep(0.29,0.61,d);float glow=exp(-d*d*2.7)*0.45;"+
         "float endGlow=0.76+0.24*smoothstep(0.0,0.18,min(vAlong,1.0-vAlong));float shape=(core*0.94+glow)*(1.0-smoothstep(0.73,1.0,d))*endGlow;"+
-        "gl_FragColor=vec4(vColor,vAlpha*shape);}";
+        "float filament=1.0-smoothstep(0.045,0.135,abs(d-0.34));float channels=0.5+0.5*cos(vAlong*37.699);float detail=1.0+uDetail*(0.14*filament*channels-0.055*(1.0-channels));gl_FragColor=vec4(vColor,vAlpha*shape*detail);}";
+    // Each spark is now an independent camera-facing six-vertex mesh.
+    // The full-resolution shader resolves its core, halo and diffraction;
+    // unlike GL_POINTS, these billboards have no hardware point-size ceiling.
     private static final String POINT_VERTEX=COMMON+
-        "attribute vec3 aPos; attribute vec4 aData;varying mediump vec3 vColor;varying mediump float vAlpha;"+
+        "attribute vec3 aPos; attribute vec4 aData;attribute vec2 aCorner;varying mediump vec3 vColor;varying mediump float vAlpha,vHeat;varying mediump vec2 vUV;"+
         "void main(){float layer=aData.y;vec3 p=orient(aPos,layer,aData.z);vec2 xy=screen(p);"+
         "float pulse=pow(shimmer(p,aData.z),4.0);"+
-        "gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
-        "vAlpha=brightness(p,aData.x,aData.z,layer);vColor=tint(aData.x*0.65+pulse*0.42,layer);"+
-        "gl_PointSize=clamp(aData.w*uPointScale*(0.82+0.5*pulse+0.4*uDrive),1.0,86.0);}";
+        "float halfSize=aData.w*uPointScale*(0.82+0.5*pulse+0.4*uDrive)*uPixel*0.5;"+
+        "if(length(p)>0.74)halfSize=min(halfSize,0.042/max(1.0,uAspect));"+
+        "xy+=aCorner*halfSize;gl_Position=vec4(xy*vec2(1.0,uAspect),0.0,1.0);"+
+        "vAlpha=brightness(p,aData.x,aData.z,layer);vColor=tint(aData.x*0.65+pulse*0.42,layer);vUV=aCorner;vHeat=pulse*aData.x;}";
     private static final String POINT_FRAGMENT=
-        "precision mediump float; varying vec3 vColor; varying float vAlpha;"+
-        "void main(){float d=length(gl_PointCoord-0.5)*2.0;"+
+        "precision mediump float; varying vec3 vColor; varying float vAlpha,vHeat;varying vec2 vUV;"+
+        "void main(){float d=length(vUV);"+
         "float halo=exp(-d*d*4.3)*0.46;float core=exp(-d*d*17.0)*0.81;"+
-        "gl_FragColor=vec4(vColor,vAlpha*(halo+core)*(1.0-smoothstep(0.82,1.0,d)));}";
+        "float pin=exp(-d*d*86.0)*0.28;float glint=exp(-abs(vUV.x)*36.0-abs(vUV.y)*8.0)+exp(-abs(vUV.y)*36.0-abs(vUV.x)*8.0);"+
+        "gl_FragColor=vec4(vColor,vAlpha*(halo+core+pin+glint*vHeat*0.18)*(1.0-smoothstep(0.82,1.0,d)));}";
+    private static final String COMPOSITE_VERTEX=
+        "attribute vec2 aCorner;uniform vec2 uFit,uUVScale;varying highp vec2 vUV;"+
+        "void main(){gl_Position=vec4(aCorner*uFit,0.0,1.0);vUV=0.5+0.5*aCorner*uUVScale;}";
+    private static final String COMPOSITE_FRAGMENT=
+        "precision highp float;uniform sampler2D uFrame;uniform vec2 uSampleRadius;varying highp vec2 vUV;"+
+        "void main(){vec2 d=uSampleRadius;vec3 color=texture2D(uFrame,vUV+vec2(-d.x,-d.y)).rgb+texture2D(uFrame,vUV+vec2(d.x,-d.y)).rgb+texture2D(uFrame,vUV+vec2(-d.x,d.y)).rgb+texture2D(uFrame,vUV+vec2(d.x,d.y)).rgb;gl_FragColor=vec4(color*0.25,1.0);}";
 
     private static final class Geometry {
         final ArrayList<Float> ribbons=new ArrayList<>(600000);
@@ -112,7 +123,11 @@ public final class HologramView extends GLSurfaceView {
             return new float[]{a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t};
         }
         void point(float[] p,float strength,float layer,float seed,float size){
-            for(float q:p)points.add(q);points.add(strength);points.add(layer);points.add(seed);points.add(size);
+            pointVertex(p,strength,layer,seed,size,-1,-1);pointVertex(p,strength,layer,seed,size,1,-1);pointVertex(p,strength,layer,seed,size,1,1);
+            pointVertex(p,strength,layer,seed,size,-1,-1);pointVertex(p,strength,layer,seed,size,1,1);pointVertex(p,strength,layer,seed,size,-1,1);
+        }
+        void pointVertex(float[] p,float strength,float layer,float seed,float size,float x,float y){
+            for(float q:p)points.add(q);points.add(strength);points.add(layer);points.add(seed);points.add(size);points.add(x);points.add(y);
         }
         void rv(float[] p,float[] q,float strength,float layer,float seed,float width,float side,float end){
             for(float v:p)ribbons.add(v);for(float v:q)ribbons.add(v);
@@ -275,7 +290,11 @@ public final class HologramView extends GLSurfaceView {
     }
 
     private final class SphereRenderer implements Renderer {
+        static final int FRAME_W=2160,FRAME_H=3840;
         int ribbonProgram,pointProgram,ribbonVbo,pointVbo,ribbonCount,pointCount,w,h;
+        int frameBuffer,frameTexture,compositeProgram,compositeVbo;
+        boolean fourK;
+        int drawW,drawH;
         long prev,reportStart; int frames;
         float phase=0,drive=0,t=0;
         @Override public void onSurfaceCreated(GL10 unused,EGLConfig config){
@@ -286,12 +305,13 @@ public final class HologramView extends GLSurfaceView {
             ribbonProgram=program(RIBBON_VERTEX,RIBBON_FRAGMENT);
             pointProgram=program(POINT_VERTEX,POINT_FRAGMENT);
             Geometry g=new Geometry();
-            ribbonCount=g.ribbons.size()/12;pointCount=g.points.size()/7;
+            ribbonCount=g.ribbons.size()/12;pointCount=g.points.size()/9;
             int[] buffers=new int[2];GLES20.glGenBuffers(2,buffers,0);
             ribbonVbo=buffers[0];pointVbo=buffers[1];
             upload(ribbonVbo,Geometry.buffer(g.ribbons));
             upload(pointVbo,Geometry.buffer(g.points));
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
+            setup4K();
             prev=reportStart=SystemClock.uptimeMillis();frames=0;
         }
         @Override public void onSurfaceChanged(GL10 unused,int width,int height){
@@ -305,15 +325,77 @@ public final class HologramView extends GLSurfaceView {
             float target=Math.max(base,level*(m.equals("IDLE")?.25f:1f));
             drive+=(target-drive)*(1f-(float)Math.exp(-dt*11f));
             phase+=dt*(1.0f+drive*1.65f);
+            drawW=fourK?FRAME_W:w;drawH=fourK?FRAME_H:h;
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,fourK?frameBuffer:0);
+            GLES20.glViewport(0,0,drawW,drawH);
+            GLES20.glEnable(GLES20.GL_BLEND);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-            float aspect=(float)w/h,scale=.77f/Math.max(1f,aspect);
+            float aspect=(float)drawW/drawH,scale=.87f/Math.max(1f,aspect);
             draw(ribbonProgram,ribbonVbo,ribbonCount,true,aspect,scale);
             draw(pointProgram,pointVbo,pointCount,false,aspect,scale);
+            if(fourK)present4K();
             frames++;
             if(now-reportStart>=3000){
                 android.util.Log.i("HenryRender",String.format(java.util.Locale.US,"HENRY_GPU_FPS=%.1f frames=%d",(frames*1000f)/(now-reportStart),frames));
                 frames=0;reportStart=now;
             }
+        }
+        void setup4K(){
+            // Every frame is independently rendered into a real UHD RGBA
+            // framebuffer, regardless of the phone's physical screen size.
+            int[] limit={0}; GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE,limit,0);
+            fourK=false;
+            if(limit[0]>=FRAME_H){
+                int[] ids=new int[1];
+                GLES20.glGenTextures(1,ids,0);frameTexture=ids[0];
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,frameTexture);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_CLAMP_TO_EDGE);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE);
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D,0,GLES20.GL_RGBA,FRAME_W,FRAME_H,0,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,null);
+                GLES20.glGenFramebuffers(1,ids,0);frameBuffer=ids[0];
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,frameBuffer);
+                GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER,GLES20.GL_COLOR_ATTACHMENT0,GLES20.GL_TEXTURE_2D,frameTexture,0);
+                fourK=GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)==GLES20.GL_FRAMEBUFFER_COMPLETE
+                        && GLES20.glGetError()==GLES20.GL_NO_ERROR;
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,0);
+                if(fourK){
+                    compositeProgram=program(COMPOSITE_VERTEX,COMPOSITE_FRAGMENT);
+                    GLES20.glGenBuffers(1,ids,0);compositeVbo=ids[0];
+                    FloatBuffer quad=ByteBuffer.allocateDirect(8*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+                    quad.put(new float[]{-1,-1,1,-1,-1,1,1,1}).flip();
+                    upload(compositeVbo,quad);GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
+                }else{
+                    GLES20.glDeleteFramebuffers(1,new int[]{frameBuffer},0);
+                    GLES20.glDeleteTextures(1,new int[]{frameTexture},0);
+                }
+            }
+            android.util.Log.i("HenryRender","HENRY_INTERNAL_FRAMEBUFFER="+(fourK?"2160x3840":"native_fallback")+" max_texture="+limit[0]);
+        }
+        void present4K(){
+            // Crop only empty top/bottom space, never the hologram. Present
+            // the square centre in the largest inscribed display square.
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);
+            GLES20.glViewport(0,0,w,h);
+            GLES20.glDisable(GLES20.GL_BLEND);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            GLES20.glUseProgram(compositeProgram);
+            float side=Math.min(w,h);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(compositeProgram,"uFit"),side/w,side/h);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(compositeProgram,"uUVScale"),1f,(float)FRAME_W/FRAME_H);
+            float filter=Math.max(0f,(FRAME_W/side-1f)*.28f);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(compositeProgram,"uSampleRadius"),filter/FRAME_W,filter/FRAME_H);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,frameTexture);
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(compositeProgram,"uFrame"),0);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,compositeVbo);
+            attrib(compositeProgram,"aCorner",2,8,0);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
+            disable(compositeProgram,"aCorner");
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,0);
         }
         void upload(int vbo,FloatBuffer b){
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vbo);
@@ -328,16 +410,19 @@ public final class HologramView extends GLSurfaceView {
         void draw(int prog,int vbo,int count,boolean ribbon,float aspect,float scale){
             GLES20.glUseProgram(prog);
             val(prog,"uTime",t);val(prog,"uPhase",phase);val(prog,"uDrive",drive);val(prog,"uAspect",aspect);
-            val(prog,"uScale",scale);val(prog,"uPixel",2f/w);
-            val(prog,"uPointScale",Math.max(.67f,Math.min(w,h)/720f));
+            val(prog,"uScale",scale);val(prog,"uPixel",2f/drawW);
+            val(prog,"uPointScale",Math.max(.67f,Math.min(drawW,drawH)/720f));
+            val(prog,"uDetail",Math.min(1f,Math.max(0f,(Math.min(drawW,drawH)-720f)/900f)));
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vbo);
-            int stride=ribbon?48:28;
+            int stride=ribbon?48:36;
             attrib(prog,"aPos",3,stride,0);
             attrib(prog,"aData",4,stride,ribbon?24:12);
-            if(ribbon){attrib(prog,"aEnd",3,stride,12);attrib(prog,"aCorner",2,stride,40);}
-            GLES20.glDrawArrays(ribbon?GLES20.GL_TRIANGLES:GLES20.GL_POINTS,0,count);
+            if(ribbon)attrib(prog,"aEnd",3,stride,12);
+            attrib(prog,"aCorner",2,stride,ribbon?40:28);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,count);
             disable(prog,"aPos");disable(prog,"aData");
-            if(ribbon){disable(prog,"aEnd");disable(prog,"aCorner");}
+            if(ribbon)disable(prog,"aEnd");
+            disable(prog,"aCorner");
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
         }
     }
