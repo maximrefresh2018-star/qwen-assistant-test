@@ -15,4 +15,9 @@ public class VoiceLogicTest {
         assertEquals("",VoiceLogic.afterWake("Генри"));
         assertEquals("",VoiceLogic.afterWake("случайная речь"));
     }
+    @Test public void offlineResponse() {
+        assertTrue(VoiceLogic.reply("кто ты").contains("не подключён"));
+        assertTrue(VoiceLogic.reply("неизвестная команда").contains("не подключён"));
+        assertTrue(VoiceLogic.reply("сколько времени").startsWith("Сейчас"));
+    }
 }

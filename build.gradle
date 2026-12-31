@@ -4,18 +4,15 @@ plugins {
 android {
     namespace 'com.henry.assistant'
     compileSdk 35
-    ndkVersion "27.2.12479018"
-    externalNativeBuild { cmake { path file("hologram/main/cpp/CMakeLists.txt"); version "3.22.1" } }
     buildFeatures { buildConfig true }
     defaultConfig {
         applicationId 'com.henry.assistant'
         minSdk 26
         targetSdk 34
-        versionCode 7
-        versionName '0.6.0'
+        versionCode 8
+        versionName '0.6.1'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        ndk { abiFilters 'arm64-v8a', 'x86_64' }
-        externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_static' } }
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
     }
     sourceSets {
         main {
